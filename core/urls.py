@@ -74,6 +74,17 @@ urlpatterns = [
     path("faculty/quizzes/<int:quiz_id>/edit/", views.faculty_quiz_form, name="faculty_quiz_edit"),
     path("faculty/quizzes/<int:quiz_id>/toggle/", views.faculty_quiz_toggle, name="faculty_quiz_toggle"),
     path("faculty/quizzes/<int:quiz_id>/questions/", views.faculty_quiz_questions, name="faculty_quiz_questions"),
+    # Lab Exams (timed coding exams from lab-manual questions)
+    path("faculty/lab-exams/", views.faculty_lab_exam_list, name="faculty_lab_exam_list"),
+    path("faculty/lab-exams/new/", views.faculty_lab_exam_form, name="faculty_lab_exam_new"),
+    path("faculty/lab-exams/<int:exam_id>/", views.faculty_lab_exam_detail, name="faculty_lab_exam_detail"),
+    path("faculty/lab-exams/<int:exam_id>/edit/", views.faculty_lab_exam_form, name="faculty_lab_exam_edit"),
+    path("faculty/lab-exams/<int:exam_id>/start/", views.faculty_lab_exam_start, name="faculty_lab_exam_start"),
+    path("faculty/lab-exams/<int:exam_id>/end/", views.faculty_lab_exam_end, name="faculty_lab_exam_end"),
+    path("lab-exams/", views.student_lab_exam_list, name="student_lab_exam_list"),
+    path("lab-exams/<int:exam_id>/", views.student_lab_exam_take, name="student_lab_exam_take"),
+    path("lab-exams/<int:exam_id>/detail/", views.student_lab_exam_detail, name="student_lab_exam_detail"),
+    path("lab-exams/<int:exam_id>/finish/", views.student_lab_exam_finish, name="student_lab_exam_finish"),
     # Notifications
     path("notifications/", views.notifications_list, name="notifications_list"),
     path("notifications/<int:notification_id>/read/", views.notification_mark_read, name="notification_mark_read"),

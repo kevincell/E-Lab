@@ -19,7 +19,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Case, Count, Prefetch, Q, When
-from django.http import FileResponse, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.template.defaultfilters import slugify
@@ -45,7 +45,7 @@ from .forms import (
 )
 from .models import SubQuestion
 from .models import GenerationJob, RagDocument
-from .models import AssignedQuestion, Certificate, CertificateRequest, Course, LabSession, Module, ModuleQuestionAssignment, Notification, OpenEndedQuestion, PointsLedger, ProctoringEvent, Progress, Question, Quiz, QuizAttempt, QuizQuestion, Submission, TestCase, User
+from .models import AssignedQuestion, Certificate, CertificateRequest, Course, LabExam, LabExamAttempt, LabExamQuestion, LabSession, Module, ModuleQuestionAssignment, Notification, OpenEndedQuestion, PointsLedger, ProctoringEvent, Progress, Question, Quiz, QuizAttempt, QuizQuestion, Submission, TestCase, User
 from .sandbox import run_code as _local_run_code, language_for_id, inject_headers
 from .serializers import ProgressSerializer, QuestionSerializer, SubmissionSerializer
 from .services import (
@@ -53,8 +53,11 @@ from .services import (
     certificate_eligible,
     close_open_attendance,
     current_unlocked_question,
+    completed_question_ids,
     ALL_DIFFICULTIES,
     get_or_create_module_assignment,
+    is_flat_module,
+    LEVEL_QUOTAS,
     issue_certificate,
     module_question_quota,
     solved_in_module,
@@ -62,9 +65,11 @@ from .services import (
     notify_hod_of_cert_request,
     notify_student_of_cert_decision,
     overall_percentage,
+    progress_counts_for_modules,
     record_attendance,
     sync_assignment_completion,
     student_progress,
+    submission_feedback,
     update_progress,
 )
 from .tasks import embed_document_task, evaluate_submission_task, generate_questions_task, queue_index_embedding
@@ -217,6 +222,8 @@ def dashboard(request):
         elif active_role != "faculty":
             return redirect("role_select")
 
+    _expire_stale_submissions(Submission.objects.filter(student=request.user))
+
     if request.user.is_faculty_like:
         courses = request.user.managed_courses.filter(is_active=True).distinct()
         has_opted_courses = courses.exists()
@@ -258,6 +265,7 @@ def dashboard(request):
         ).values_list("department", flat=True).distinct().order_by("department")
 
         progress_modules = list(modules.order_by("order", "name"))
+        _expire_stale_submissions(Submission.objects.filter(question__module__in=progress_modules))
         progress_students_qs = (
             User.objects.filter(is_staff=False, is_superuser=False)
             .exclude(role__in=[User.Role.FACULTY, User.Role.ADMIN])
@@ -280,49 +288,15 @@ def dashboard(request):
                 if selected_module is None:
                     selected_category = "overall"
 
-        if selected_module:
-            if selected_module.category in ["placement_training", "advanced_placement_training"]:
-                progress_total = min(7, selected_module.question_count)
-            else:
-                progress_total = min(15, selected_module.question_count)
-            progress_students = progress_students_qs.annotate(
-                attempted_count=Count(
-                    "submissions__question",
-                    filter=Q(
-                        submissions__question__module=selected_module,
-                    ),
-                    distinct=True,
-                ),
-                completed_count=Count(
-                    "submissions__question",
-                    filter=Q(
-                        submissions__question__module=selected_module,
-                        submissions__status=Submission.Status.ACCEPTED,
-                    ),
-                    distinct=True,
-                ),
-            )
-            selected_category_label = selected_module.name
-        else:
-            progress_total = sum(min(7, module.question_count) if module.category in ["placement_training", "advanced_placement_training"] else min(15, module.question_count) for module in progress_modules)
-            progress_students = progress_students_qs.annotate(
-                attempted_count=Count(
-                    "submissions__question",
-                    filter=Q(submissions__question__module__in=progress_modules),
-                    distinct=True,
-                ),
-                completed_count=Count(
-                    "submissions__question",
-                    filter=Q(submissions__question__module__in=progress_modules, submissions__status=Submission.Status.ACCEPTED),
-                    distinct=True,
-                ),
-            )
-            selected_category_label = "Overall Progress"
-
+        tracked_modules = [selected_module] if selected_module else progress_modules
+        progress_total = sum(module_question_quota(module) for module in tracked_modules)
+        progress_students = list(progress_students_qs)
+        counts = progress_counts_for_modules([student.pk for student in progress_students], tracked_modules)
+        selected_category_label = selected_module.name if selected_module else "Overall Progress"
         progress_tracker = []
         for student in progress_students:
-            attempted = min(student.attempted_count, progress_total)
-            completed = min(student.completed_count, progress_total)
+            attempted = sum(counts[student.pk, module.pk]["attempted"] for module in tracked_modules)
+            completed = sum(counts[student.pk, module.pk]["completed"] for module in tracked_modules)
             percentage = (completed / progress_total * 100) if progress_total else 0
             progress_tracker.append(
                 {
@@ -462,6 +436,10 @@ def dashboard(request):
     else:
         # Faculty and HOD can see all modules
         modules = Module.objects.filter(is_active=True, category=category).prefetch_related("questions")
+    if course_id:
+        modules = modules.filter(course_id=course_id)
+    modules = list(modules)
+    counts = progress_counts_for_modules([request.user.pk], modules)
     progress_by_module = {row.module_id: row for row in progress_rows}
     user_submissions = Submission.objects.filter(student=request.user).values("question_id", "status")
     question_status_map = {}
@@ -475,41 +453,14 @@ def dashboard(request):
     module_cards = []
     for module in modules:
         progress = progress_by_module.get(module.id)
-        module_questions = module.questions.filter(is_active=True)
-        if request.user.is_faculty_like:
-            module_total = module_questions.count()
-            module_completed = module_questions.filter(
-                submissions__student=request.user,
-                submissions__status=Submission.Status.ACCEPTED,
-            ).distinct().count()
-            questions_for_dots = list(module_questions)
-        else:
-            assigned_qs = AssignedQuestion.objects.filter(
-                assignment__student=request.user, assignment__module=module
-            )
-            if assigned_qs.exists():
-                module_total = assigned_qs.count()
-                module_completed = assigned_qs.filter(completed_at__isnull=False).count()
-                questions_for_dots = [aq.question for aq in assigned_qs.select_related("question")]
-            else:
-                if module.category in ["placement_training", "advanced_placement_training"]:
-                    module_total = min(7, module_questions.count())
-                elif "dbms" in module.category.lower():
-                    module_total = min(5, module_questions.count())
-                else:
-                    module_total = min(12, module_questions.count())
-                
-                module_completed = module_questions.filter(
-                    submissions__student=request.user,
-                    submissions__status=Submission.Status.ACCEPTED,
-                ).distinct().count()
-                module_completed = min(module_completed, module_total)
-                questions_for_dots = list(module_questions[:module_total])
+        stats = counts[request.user.pk, module.pk]
+        module_total, module_completed = stats["total"], stats["completed"]
+        questions_for_dots = _progress_display_questions(module, stats["completed_ids"])
 
         question_statuses = []
         for q in questions_for_dots:
             st_set = question_status_map.get(q.id, set())
-            if Submission.Status.ACCEPTED in st_set:
+            if q.pk in stats["completed_ids"]:
                 question_statuses.append("completed")
             elif any(
                 s in st_set
@@ -591,16 +542,23 @@ def is_dbms_module(module):
     return "dbms" in (module.category or "").lower()
 
 
+def _progress_display_questions(module, completed_ids):
+    pool = [q for q in module.questions.all() if q.is_active]
+    pool.sort(key=lambda q: (q.pk not in completed_ids, q.csv_level, q.pk))
+    if is_flat_module(module):
+        return pool[:module_question_quota(module, len(pool))]
+    return [q for level, cap in LEVEL_QUOTAS.items() for q in [q for q in pool if q.difficulty == level][:cap]]
+
+
 @login_required
 def module_detail(request, module_id):
     module = get_object_or_404(Module, pk=module_id, is_active=True)
-    if module.category in ["placement_training", "advanced_placement_training"]:
-        return redirect("module_level_detail", module_id=module.id, difficulty="medium")
-    if is_dbms_module(module):
+    if is_flat_module(module):
         return redirect("module_level_detail", module_id=module.id, difficulty=ALL_DIFFICULTIES)
         
     record_attendance(request.user, module)
     level_cards = []
+    done_ids = completed_question_ids(request.user, module.questions.filter(is_active=True))
     for value, label in Question.Difficulty.choices:
         questions = module.questions.filter(is_active=True, difficulty=value)
         if request.user.is_faculty_like:
@@ -610,26 +568,8 @@ def module_detail(request, module_id):
                 submissions__status=Submission.Status.ACCEPTED,
             ).distinct().count()
         else:
-            assignment = ModuleQuestionAssignment.objects.filter(
-                student=request.user, module=module, difficulty=value
-            ).first()
-            if assignment:
-                total = assignment.assigned_questions.count()
-                completed = assignment.assigned_questions.filter(completed_at__isnull=False).count()
-            else:
-                if value == Question.Difficulty.EASY:
-                    total = min(5, questions.count())
-                elif value == Question.Difficulty.MEDIUM:
-                    total = min(4, questions.count())
-                elif value == Question.Difficulty.HARD:
-                    total = min(3, questions.count())
-                else:
-                    total = min(5, questions.count())
-                completed = questions.filter(
-                    submissions__student=request.user,
-                    submissions__status=Submission.Status.ACCEPTED,
-                ).distinct().count()
-                completed = min(completed, total)
+            total = min(LEVEL_QUOTAS[value], questions.count())
+            completed = min(total, sum(q.pk in done_ids for q in questions))
 
         level_cards.append(
             {
@@ -647,36 +587,33 @@ def module_detail(request, module_id):
 def module_level_detail(request, module_id, difficulty):
     module = get_object_or_404(Module, pk=module_id, is_active=True)
     is_dbms = is_dbms_module(module)
-    if is_dbms and difficulty != ALL_DIFFICULTIES:
-        # DBMS modules have a single question list, not difficulty levels.
+    flat_module = is_flat_module(module)
+    if flat_module and difficulty != ALL_DIFFICULTIES:
+        # Flat modules have one canonical URL and one assignment.
         return redirect("module_level_detail", module_id=module.id, difficulty=ALL_DIFFICULTIES)
     valid_difficulties = {value for value, _ in Question.Difficulty.choices}
-    if not is_dbms and difficulty not in valid_difficulties:
+    if flat_module:
+        # Flat modules are opened as a single list over all difficulties.
+        difficulty = ALL_DIFFICULTIES
+    elif difficulty not in valid_difficulties:
         raise PermissionDenied
     record_attendance(request.user, module)
 
     if request.user.is_faculty_like:
-        if is_dbms:
-            # For faculty, show main questions with sub-question completion status
+        if flat_module:
+            # For faculty, show the module's questions as a single list.
             questions = list(module.questions.filter(is_active=True).order_by("csv_level", "id"))
             # For faculty view, we don't need assigned_slots in the same way
             assigned_slots = []
             current_slot = None
             accepted_ids = set()
         else:
-            questions = module.questions.filter(is_active=True, difficulty=difficulty)
+            questions = list(module.questions.filter(is_active=True, difficulty=difficulty).order_by("csv_level", "id"))
             accepted_ids = set()
             assigned_slots = []
             current_slot = None
     else:
-        if module.category in ["placement_training", "advanced_placement_training"]:
-            assignment_count = 7
-        else:
-            assignment_count = 5
-        assignment = get_or_create_module_assignment(request.user, module, difficulty, count=assignment_count)
-        if is_dbms:
-            # Per-level sets from before DBMS modules became a single list hold the same questions.
-            ModuleQuestionAssignment.objects.filter(student=request.user, module=module).exclude(pk=assignment.pk).delete()
+        assignment = get_or_create_module_assignment(request.user, module, difficulty)
         assigned_slots = sync_assignment_completion(assignment)
         if is_dbms:
             # For DBMS modules, questions are the main questions from assigned slots
@@ -684,31 +621,12 @@ def module_level_detail(request, module_id, difficulty):
         else:
             questions = [slot.question for slot in assigned_slots]
         current_slot = current_unlocked_question(assignment)
-        if is_dbms:
-            # For DBMS modules, accepted_ids should be main questions where all sub-questions are completed
-            accepted_ids = set()
-            for slot in assigned_slots:
-                # Check if all sub-questions for this main question are completed
-                from .models import SubQuestion
-                subquestions = SubQuestion.objects.filter(main_question=slot.question, is_active=True)
-                if subquestions.exists():
-                    completed_subquestion_ids = set(
-                        Submission.objects.filter(
-                            student=request.user,
-                            status=Submission.Status.ACCEPTED,
-                            subquestion__in=subquestions
-                        ).values_list("subquestion_id", flat=True)
-                    )
-                    if len(completed_subquestion_ids) == len(subquestions):
-                        accepted_ids.add(slot.question_id)
-                else:
-                    # No sub-questions, fall back to main question completion
-                    if slot.completed_at:
-                        accepted_ids.add(slot.question_id)
-        else:
-            accepted_ids = {slot.question_id for slot in assigned_slots if slot.completed_at}
-    
-    difficulty_label = "Questions" if is_dbms else dict(Question.Difficulty.choices).get(difficulty, difficulty.title())
+        accepted_ids = {slot.question_id for slot in assigned_slots if slot.completed_at}
+
+    if difficulty == ALL_DIFFICULTIES:
+        difficulty_label = "Questions"
+    else:
+        difficulty_label = dict(Question.Difficulty.choices).get(difficulty, difficulty.title())
     
     # Prepare sub-question completion data for DBMS modules
     subquestion_completion_data = {}
@@ -761,13 +679,24 @@ def question_detail(request, question_id):
                 messages.error(request, "This course is not available for your semester yet.")
                 return redirect("dashboard")
     
+    exam_attempt = None
+    exam_q = None
     if not request.user.is_faculty_like:
-        level = ALL_DIFFICULTIES if is_dbms_module(question.module) else question.difficulty
-        assignment = get_or_create_module_assignment(request.user, question.module, level)
-        slot = assignment.assigned_questions.filter(question=question).first()
-        if not slot:
-            messages.error(request, "This question is not assigned to you.")
-            return redirect("module_level_detail", question.module_id, question.difficulty)
+        # Lab exam attempt grants access to its assigned questions (active for work, finished for review).
+        exam_q = LabExamQuestion.objects.select_related("attempt", "attempt__exam").filter(
+            attempt__student=request.user, question=question,
+        ).order_by("-attempt__started_at").first()
+        if exam_q:
+            exam_attempt = exam_q.attempt
+            _sync_lab_exam_state(exam_attempt.exam)
+            exam_attempt.refresh_from_db()
+        else:
+            level = ALL_DIFFICULTIES if is_flat_module(question.module) else question.difficulty
+            assignment = get_or_create_module_assignment(request.user, question.module, level)
+            slot = assignment.assigned_questions.filter(question=question).first()
+            if not slot:
+                messages.error(request, "This question is not assigned to you.")
+                return redirect("module_level_detail", question.module_id, level)
     record_attendance(request.user, question.module)
     
     # Determine if we are dealing with a DBMS module and sub-question
@@ -790,23 +719,26 @@ def question_detail(request, question_id):
             subquestion = question.subquestions.filter(is_active=True).first()
             if subquestion:
                 display_question = subquestion
+                subquestion_type = subquestion.type
             else:
                 # No sub-questions, fall back to main question
                 display_question = question
                 subquestion_type = None
     
-    latest = Submission.objects.filter(student=request.user, question=question).first()
-    # For DBMS modules, we might want to filter by subquestion as well for the latest submission
-    # But the latest submission is for the main question and subquestion combination.
-    # We'll adjust the latest to be for the specific subquestion if we are in a DBMS context.
-    if is_dbms and subquestion:
-        latest = Submission.objects.filter(student=request.user, question=question, subquestion=subquestion).first()
-    else:
-        latest = Submission.objects.filter(student=request.user, question=question).first()
+    latest = Submission.objects.filter(student=request.user, question=question, subquestion=subquestion).first()
+    selected_language_id = effective_language_id(
+        display_question, request.POST.get("language_id") or (latest.language_id if latest else None),
+    )
     
     initial = {"code": latest.code if latest else display_question.starter_code}
     form = SubmissionForm(request.POST or None, initial=initial, question=question, subquestion_id=subquestion.id if subquestion else None)
     if request.method == "POST" and form.is_valid():
+        if exam_attempt:
+            _sync_lab_exam_state(exam_attempt.exam)
+            exam_attempt.refresh_from_db()
+            if not exam_attempt.is_active:
+                messages.error(request, "This lab exam is no longer active, so submissions are not accepted.")
+                return redirect("student_lab_exam_detail", exam_attempt.exam_id)
         if not can_submit(request.user, question):
             messages.error(request, "Please wait 10 seconds before submitting again.")
             return redirect("question_detail", question.pk)
@@ -819,8 +751,10 @@ def question_detail(request, question_id):
         
         submission.save()
         claim_proctoring_events(submission)
-        evaluate_submission_task.delay(submission.pk)
-        messages.success(request, "Submission queued. We'll take you to the results shortly.")
+        if _queue_submission_evaluation(submission):
+            messages.success(request, "Submission queued. We'll take you to the results shortly.")
+        else:
+            messages.warning(request, "Your code was saved, but the evaluation worker is unavailable. Please retry later.")
         return redirect("submission_detail", submission.pk)
     
     return render(
@@ -834,9 +768,15 @@ def question_detail(request, question_id):
             "is_dbms_module": is_dbms,
             "form": form,
             "latest_submission": latest,
-            "question_language": language_for_id(display_question.language_id),
+            "selected_language_id": selected_language_id,
+            "question_language": language_for_id(selected_language_id),
             "proctoring_active": display_question.is_proctoring_active,
-            "hints_data": get_student_hints_for_question(request.user, question),  # Hints are still per main question
+            "hints_data": get_student_hints_for_question(
+                request.user, question, resolve_language(display_question, selected_language_id), subquestion=subquestion,
+            ),
+            "lab_exam_attempt": exam_attempt,
+            "lab_exam": exam_attempt.exam if exam_attempt else None,
+            "lab_exam_remaining_seconds": exam_attempt.remaining_seconds if exam_attempt else None,
         },
     )
 
@@ -848,9 +788,14 @@ def submission_detail(request, submission_id):
     )
     if submission.student != request.user and not request.user.is_faculty_like:
         raise PermissionDenied
+    _expire_stale_submissions(Submission.objects.filter(pk=submission.pk))
+    submission.refresh_from_db()
 
-    hints_data = get_student_hints_for_question(request.user, submission.question)
-    latest_hint = submission.hints.first() or (hints_data["hints"][-1] if hints_data["hints"] else None)
+    hints_data = get_student_hints_for_question(request.user, submission.question,
+                                               resolve_language(submission.subquestion or submission.question, submission.language_id),
+                                               subquestion=submission.subquestion)
+    latest_hint = hints_data["hints"][-1] if hints_data["hints"] else None
+    judge_output, error_output = submission_feedback(submission, faculty=request.user.is_faculty_like)
 
     proctoring_events = []
     if request.user.is_faculty_like:
@@ -864,6 +809,8 @@ def submission_detail(request, submission_id):
             "hints_data": hints_data,
             "latest_hint": latest_hint,
             "proctoring_events": proctoring_events,
+            "judge_output": judge_output,
+            "error_output": error_output,
         },
     )
 
@@ -876,7 +823,9 @@ def submission_hints_api(request, submission_id):
     if submission.student != request.user and not request.user.is_faculty_like:
         raise PermissionDenied
 
-    hints_data = get_student_hints_for_question(request.user, submission.question)
+    hints_data = get_student_hints_for_question(request.user, submission.question,
+                                               resolve_language(submission.subquestion or submission.question, submission.language_id),
+                                               subquestion=submission.subquestion)
     return JsonResponse({
         "status": submission.status,
         "unlocked_count": hints_data["unlocked_count"],
@@ -900,9 +849,19 @@ def question_hints_api(request, question_id):
     if request.method == "POST":
         return unlock_question_hint_api(request, question_id)
 
-    question = get_object_or_404(Question, pk=question_id)
-    hints_data = get_student_hints_for_question(request.user, question)
+    question = get_object_or_404(Question, pk=question_id, is_active=True)
+    if not student_can_access_question(request.user, question):
+        return JsonResponse({"error": "This question is not assigned to you."}, status=403)
+    try:
+        part = _active_question_part(question, request.GET.get("subquestion"))
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
+    language = resolve_language(part or question, request.GET.get("language_id"))
+    hints_data = get_student_hints_for_question(request.user, question, language, subquestion=part)
     return JsonResponse({
+        "question": question.pk,
+        "subquestion": part.pk if part else None,
+        "language": language,
         "unlocked_count": hints_data["unlocked_count"],
         "max_hints": hints_data["max_hints"],
         "can_unlock_more": hints_data["can_unlock_more"],
@@ -927,7 +886,18 @@ def unlock_question_hint_api(request, question_id):
     question = get_object_or_404(Question, pk=question_id, is_active=True)
     if not student_can_access_question(request.user, question):
         return JsonResponse({"success": False, "error": "This question is not assigned to you."}, status=403)
-    initial_hints = get_student_hints_for_question(request.user, question)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        return JsonResponse({"success": False, "error": "Invalid JSON request body."}, status=400)
+    if not isinstance(data, dict):
+        return JsonResponse({"success": False, "error": "The request body must be a JSON object."}, status=400)
+    try:
+        part = _active_question_part(question, data.get("subquestion"))
+    except ValidationError as exc:
+        return JsonResponse({"success": False, "error": exc.messages[0]}, status=400)
+    language = resolve_language(part or question, data.get("language_id"))
+    initial_hints = get_student_hints_for_question(request.user, question, language, subquestion=part)
     if not initial_hints["can_unlock_more"]:
         return JsonResponse({
             "success": False,
@@ -936,17 +906,20 @@ def unlock_question_hint_api(request, question_id):
     if not can_unlock_hint_now(request.user):
         return JsonResponse({"success": False, "error": "Please wait a moment before unlocking another hint."}, status=429)
 
-    language = resolve_language(question, _json_body(request).get("language_id"))
-    hint_obj = unlock_hint_for_question(request.user, question, language)
+    hint_obj = unlock_hint_for_question(request.user, question, language, subquestion=part)
     if not hint_obj:
         return JsonResponse({
             "success": False,
             "error": "All 3 hints have already been unlocked for this question."
         }, status=400)
 
-    hints_data = get_student_hints_for_question(request.user, question)
+    hints_data = get_student_hints_for_question(request.user, question, language, subquestion=part)
     return JsonResponse({
         "success": True,
+        "question": question.pk,
+        "subquestion": part.pk if part else None,
+        "hint_generation_status": generation_status(question, language, student_code_digest(request.user, question, language, part), part),
+        "language": language,
         "unlocked_hint": {
             "hint_number": hint_obj.hint_number,
             "hint_text": hint_obj.hint_text,
@@ -979,12 +952,19 @@ def hint_status_api(request, question_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required"}, status=401)
 
-    question = get_object_or_404(Question, pk=question_id)
-    hints_data = get_student_hints_for_question(request.user, question)
-
-    language = resolve_language(question, request.GET.get("language_id"))
+    question = get_object_or_404(Question, pk=question_id, is_active=True)
+    if not student_can_access_question(request.user, question):
+        return JsonResponse({"error": "This question is not assigned to you."}, status=403)
+    try:
+        part = _active_question_part(question, request.GET.get("subquestion"))
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
+    language = resolve_language(part or question, request.GET.get("language_id"))
+    hints_data = get_student_hints_for_question(request.user, question, language, subquestion=part)
 
     result = {
+        "question": question.pk,
+        "subquestion": part.pk if part else None,
         "unlocked_count": hints_data["unlocked_count"],
         "max_hints": hints_data["max_hints"],
         "can_unlock_more": hints_data["can_unlock_more"],
@@ -1000,9 +980,10 @@ def hint_status_api(request, question_id):
         ],
     }
 
-    status = generation_status(question, language, student_code_digest(request.user, question))
+    status = generation_status(question, language, student_code_digest(request.user, question, language, part), part)
     result["hint_generation_status"] = status
     result["llm_hint_available"] = status == "complete"
+    result["language"] = language
 
     return JsonResponse(result)
 
@@ -1223,10 +1204,33 @@ def sandbox_run_code(language, source_code, stdin="", expected_output="", time_l
 
 
 def student_can_access_question(user, question):
-    """Faculty-like users see everything; students only questions assigned to them."""
+    """Faculty-like users see everything; students only questions assigned to them or their lab exam attempts."""
     if user.is_faculty_like:
         return True
-    return AssignedQuestion.objects.filter(assignment__student=user, question=question).exists()
+    if AssignedQuestion.objects.filter(assignment__student=user, question=question).exists():
+        return True
+    # Allow access when this question is part of the student's lab exam attempt (active or finished, for review).
+    return LabExamQuestion.objects.filter(attempt__student=user, question=question).exists()
+
+
+def _active_question_part(question, value):
+    """Reject ambiguous targets before execution, hint unlocks or cooldowns."""
+    if value is None:
+        if question.subquestions.filter(is_active=True).exists():
+            raise ValidationError("Select the question part you are solving.")
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValidationError("Choose an active part of this question.")
+    try:
+        part_id = int(value)
+    except (TypeError, ValueError):
+        raise ValidationError("Choose an active part of this question.")
+    if part_id <= 0:
+        raise ValidationError("Choose an active part of this question.")
+    part = question.subquestions.filter(pk=part_id, is_active=True).first()
+    if part is None:
+        raise ValidationError("Choose an active part of this question.")
+    return part
 
 
 RUN_CODE_COOLDOWN_SECONDS = 3
@@ -1319,14 +1323,18 @@ def run_code_api(request):
         data = json.loads(request.body)
     except (json.JSONDecodeError, TypeError):
         return JsonResponse({"error": "Invalid JSON request body"}, status=400)
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "The request body must be a JSON object."}, status=400)
 
     question_id = data.get("question") or data.get("question_id")
     code = data.get("code")
     language_id = data.get("language_id")
     custom_input = data.get("custom_input")
 
-    if not question_id or not code:
+    if not question_id or not isinstance(code, str) or not code.strip():
         return JsonResponse({"error": "Missing question or code parameter"}, status=400)
+    if custom_input is not None and not isinstance(custom_input, str):
+        return JsonResponse({"error": "Custom input must be text."}, status=400)
 
     try:
         question = get_object_or_404(Question, id=question_id, is_active=True)
@@ -1335,16 +1343,25 @@ def run_code_api(request):
 
     if not student_can_access_question(request.user, question):
         return JsonResponse({"error": "This question is not assigned to you."}, status=403)
+    try:
+        part = _active_question_part(question, data.get("subquestion"))
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
+    display_question = part or question
     if not can_run_code(request.user):
         return JsonResponse(
             {"error": f"Please wait {RUN_CODE_COOLDOWN_SECONDS} seconds between runs."}, status=429
         )
 
-    # Inject missing headers based on starter code
-    from .sandbox import inject_headers as _inject_headers
-    code = _inject_headers(code, question.starter_code)
+    # Resolve the language first, then inject only the headers that language can parse.
+    resolved_language_id = effective_language_id(display_question, language_id)
+    from .sandbox import inject_headers as _inject_headers, starter_code_for_language
+    starter_code = starter_code_for_language(
+        display_question.starter_code, display_question.starter_codes, resolved_language_id
+    )
+    code = _inject_headers(code, starter_code, language=language_for_id(resolved_language_id))
 
-    language = language_for_id(effective_language_id(question, language_id))
+    language = language_for_id(resolved_language_id)
 
     # If custom input is provided, run only against that
     if custom_input is not None:
@@ -1355,12 +1372,12 @@ def run_code_api(request):
             )
         ]
     else:
-        test_cases = list(question.test_cases.filter(is_sample=True).order_by("order"))
+        test_cases = list(display_question.test_cases.filter(is_sample=True).order_by("order", "id"))
         if not test_cases:
             test_cases = [
                 TestCase(
-                    stdin=question.sample_input or "",
-                    expected_output=question.sample_output or "",
+                    stdin=display_question.sample_input or "",
+                    expected_output=display_question.sample_output or "",
                 )
             ]
 
@@ -1372,23 +1389,24 @@ def run_code_api(request):
                 source_code=code,
                 stdin=test.stdin or "",
                 expected_output=test.expected_output or "",
-                time_limit=question.time_limit,
-                memory_limit_kb=question.memory_limit_kb,
+                time_limit=display_question.time_limit,
+                memory_limit_kb=display_question.memory_limit_kb,
             )
         except Exception as exc:
+            logger.exception("Sample execution failed for question %s", question.pk)
             results.append({
                 "stdin": test.stdin or "",
                 "expected": test.expected_output or "",
                 "actual": "",
                 "passed": False,
                 "status": "Internal Error",
-                "error": f"Sandbox execution failed: {exc}",
+                "error": "The evaluation sandbox is unavailable. Your editor code is unchanged; please retry later.",
             })
             continue
 
-        # Custom input doesn't check against expected output for 'passed' status,
-        # it just runs. But sandbox_run_code might evaluate it anyway.
-        passed = run_result.get("status_id") == 3 if custom_input is None else True
+        # A custom run is never graded, but a wrong output must still be reported
+        # as a wrong answer rather than a successful submission.
+        passed = run_result.get("status_id") == 3
         error_message = (
             run_result.get("compile_output")
             or run_result.get("stderr")
@@ -1399,7 +1417,7 @@ def run_code_api(request):
             "expected": test.expected_output or "",
             "actual": run_result.get("stdout", ""),
             "passed": passed,
-            "status": run_result.get("status", "Unknown"),
+            "status": "Executed" if custom_input is not None and passed else run_result.get("status", "Unknown"),
             "error": error_message,
         })
 
@@ -2230,6 +2248,8 @@ def faculty_student_detail(request, student_id):
     else:
         from core.services import _student_primary_category
         modules = Module.objects.filter(is_active=True, category=_student_primary_category(student)).prefetch_related("questions")
+    modules = list(modules)
+    counts = progress_counts_for_modules([student.pk], modules)
     progress_by_module = {row.module_id: row for row in progress_rows}
     user_submissions = Submission.objects.filter(student=student).values("question_id", "status")
     question_status_map = {}
@@ -2249,21 +2269,9 @@ def faculty_student_detail(request, student_id):
     module_cards = []
     for module in modules:
         progress = progress_by_module.get(module.id)
-        module_questions = module.questions.filter(is_active=True)
-        module_total = module_question_quota(module, module_questions.count())
-        assigned_qs = AssignedQuestion.objects.filter(
-            assignment__student=student, assignment__module=module
-        )
-        if assigned_qs.exists():
-            module_completed = assigned_qs.filter(completed_at__isnull=False).count()
-            questions_for_dots = [aq.question for aq in assigned_qs.select_related("question")]
-        else:
-            module_completed = module_questions.filter(
-                submissions__student=student,
-                submissions__status=Submission.Status.ACCEPTED,
-            ).distinct().count()
-            module_completed = min(module_completed, module_total)
-            questions_for_dots = list(module_questions[:module_total])
+        stats = counts[student.pk, module.pk]
+        module_total, module_completed = stats["total"], stats["completed"]
+        questions_for_dots = _progress_display_questions(module, stats["completed_ids"])
 
         question_statuses = []
         questions_with_subs = []
@@ -2273,7 +2281,7 @@ def faculty_student_detail(request, student_id):
         
         for q in questions_for_dots:
             st_set = question_status_map.get(q.id, set())
-            if Submission.Status.ACCEPTED in st_set:
+            if q.pk in stats["completed_ids"]:
                 status_str = "completed"
                 question_statuses.append("completed")
             elif any(
@@ -2660,27 +2668,32 @@ class SubmissionViewSet(
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        qs = Submission.objects.select_related("question", "student")
+        qs = Submission.objects.select_related("question", "student", "subquestion")
         if self.request.user.is_faculty_like:
+            _expire_stale_submissions(qs)
             return qs
-        return qs.filter(student=self.request.user)
+        qs = qs.filter(student=self.request.user)
+        _expire_stale_submissions(qs)
+        return qs
 
     def create(self, request, *args, **kwargs):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         question = serializer.validated_data["question"]
+        display_question = serializer.validated_data.get("subquestion") or question
         if not question.is_active or not student_can_access_question(self.request.user, question):
             raise DRFPermissionDenied("This question is not assigned to you.")
         if not can_submit(self.request.user, question):
             raise Throttled(detail="Please wait 10 seconds before submitting again.")
         submission = serializer.save(
             student=self.request.user,
-            language_id=effective_language_id(question, serializer.validated_data.get("language_id")),
+            language_id=effective_language_id(display_question, serializer.validated_data.get("language_id")),
             status=Submission.Status.PENDING,
         )
         claim_proctoring_events(submission)
-        evaluate_submission_task.delay(submission.pk)
+        _queue_submission_evaluation(submission)
+        submission.refresh_from_db()
 
 
 class QuestionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -2711,13 +2724,24 @@ class SubmissionLatestViewSet(viewsets.ViewSet):
         if not question_id:
             return Response({"submission": None}, status=400)
 
-        qs = Submission.objects.select_related("question").filter(student=request.user, question_id=question_id)
+        qs = Submission.objects.select_related("question", "subquestion").filter(student=request.user, question_id=question_id)
+        part_value = request.query_params.get("subquestion")
+        if part_value is not None:
+            try:
+                part_value = int(part_value)
+            except (TypeError, ValueError):
+                return Response({"submission": None}, status=400)
+            qs = qs.filter(subquestion_id=part_value)
         submission = qs.order_by("-id").first()
         if not submission:
             return Response({"submission": None}, status=200)
 
-        data = SubmissionSerializer(submission).data
-        hints_data = get_student_hints_for_question(request.user, submission.question)
+        _expire_stale_submissions(qs)
+        submission.refresh_from_db()
+        data = SubmissionSerializer(submission, context={"request": request}).data
+        hints_data = get_student_hints_for_question(request.user, submission.question,
+                                                   resolve_language(submission.subquestion or submission.question, submission.language_id),
+                                                   subquestion=submission.subquestion)
         serialized_hints = {
             "unlocked_count": hints_data["unlocked_count"],
             "max_hints": hints_data["max_hints"],
@@ -3068,13 +3092,8 @@ def student_quiz_list(request):
     
     return render(request, "student/quiz_list.html", {"quizzes": quizzes})
 
-QUIZ_SUBMIT_GRACE_SECONDS = 60  # network delay / the timer's auto-submit landing just after the deadline
-
-
 def _quiz_deadline(attempt):
-    if not attempt.quiz.duration_minutes:
-        return None
-    return attempt.started_at + datetime.timedelta(minutes=attempt.quiz.duration_minutes)
+    return attempt.deadline
 
 
 @login_required
@@ -3101,7 +3120,8 @@ def student_quiz_take(request, quiz_id):
 
     deadline = _quiz_deadline(attempt)
     now = timezone.now()
-    if deadline and now > deadline + datetime.timedelta(seconds=QUIZ_SUBMIT_GRACE_SECONDS):
+    grace = datetime.timedelta(seconds=getattr(QuizAttempt, "QUIZ_SUBMIT_GRACE_SECONDS", 60))
+    if deadline and now > deadline + grace:
         if request.method == "POST":
             messages.error(request, "The time limit for this quiz had passed, so these answers weren't accepted.")
         else:
@@ -3271,6 +3291,258 @@ def faculty_quiz_questions(request, quiz_id):
     return render(request, "faculty/quiz_questions.html", {"quiz": quiz, "questions": questions})
 
 
+# ─── LAB EXAMS (timed coding exams from lab-manual questions) ───
+
+def _sync_lab_exam_state(exam):
+    """End a running exam once its time limit has passed."""
+    if exam.status == LabExam.Status.RUNNING and exam.started_at:
+        deadline = exam.deadline
+        if deadline and timezone.now() >= deadline and not exam.ended_at:
+            LabExam.objects.filter(pk=exam.pk, status=LabExam.Status.RUNNING, ended_at__isnull=True).update(
+                status=LabExam.Status.ENDED, ended_at=deadline
+            )
+            exam.refresh_from_db()
+    return exam
+
+
+def _lab_exam_pool(exam):
+    """Active lab-manual question pool for an exam (course/module scoped)."""
+    return exam.available_pool()
+
+
+def _get_or_create_lab_exam_attempt(exam, student):
+    exam = _sync_lab_exam_state(exam)
+    if not exam.is_open_for_students:
+        return None, "This lab exam is not currently running."
+    attempt, created = LabExamAttempt.objects.get_or_create(exam=exam, student=student)
+    if created or attempt.assigned_questions.count() == 0:
+        pool = list(_lab_exam_pool(exam).values_list("id", flat=True))
+        count = min(exam.question_count, len(pool))
+        if count <= 0:
+            attempt.delete()
+            return None, "No lab-manual questions are available for this exam's pool."
+        import random as _random
+        chosen = _random.sample(pool, count)
+        LabExamQuestion.objects.bulk_create(
+            [LabExamQuestion(attempt=attempt, question_id=qid, order=i + 1) for i, qid in enumerate(chosen)],
+            ignore_conflicts=True,
+        )
+    attempt.refresh_from_db()
+    if attempt.is_timed_out or not attempt.is_active:
+        return None, "Your time for this lab exam has ended."
+    return attempt, None
+
+
+@login_required
+def student_lab_exam_list(request):
+    _expire_stale_submissions(Submission.objects.filter(student=request.user))
+    now = timezone.now()
+    exams = LabExam.objects.filter(
+        is_active=True, course__is_active=True,
+    ).exclude(status=LabExam.Status.DRAFT).select_related("course", "module").order_by("-exam_date", "-created_at")
+    # Limit to courses accessible to the student's semester (best-effort)
+    if not request.user.is_faculty_like and getattr(request.user, "semester", None):
+        exams = exams.filter(
+            Q(course__available_from_semester__lte=request.user.semester) | Q(course__available_from_semester__isnull=True)
+        )
+    exam_cards = []
+    for exam in exams:
+        _sync_lab_exam_state(exam)
+        attempt = LabExamAttempt.objects.filter(exam=exam, student=request.user).prefetch_related("assigned_questions__question").first()
+        exam_cards.append({
+            "exam": exam,
+            "attempt": attempt,
+            "can_start": exam.is_open_for_students and not (attempt and attempt.finished_at),
+        })
+    return render(request, "student/lab_exam_list.html", {"exam_cards": exam_cards, "now": now})
+
+
+@login_required
+def student_lab_exam_take(request, exam_id):
+    exam = get_object_or_404(LabExam.objects.select_related("course", "module"), pk=exam_id, is_active=True)
+    exam = _sync_lab_exam_state(exam)
+    if request.user.is_faculty_like:
+        return redirect("faculty_lab_exam_detail", exam_id=exam.id)
+    if not exam.is_open_for_students:
+        # If they already have an attempt, show detail; else explain.
+        attempt = LabExamAttempt.objects.filter(exam=exam, student=request.user).first()
+        if attempt:
+            return redirect("student_lab_exam_detail", exam_id=exam.id)
+        messages.info(request, "This lab exam has not been started by the faculty yet, or it has ended.")
+        return redirect("student_lab_exam_list")
+    attempt, error = _get_or_create_lab_exam_attempt(exam, request.user)
+    if error:
+        messages.error(request, error)
+        return redirect("student_lab_exam_list")
+    return redirect("student_lab_exam_detail", exam_id=exam.id)
+
+
+@login_required
+def student_lab_exam_detail(request, exam_id):
+    exam = get_object_or_404(LabExam.objects.select_related("course", "module"), pk=exam_id, is_active=True)
+    exam = _sync_lab_exam_state(exam)
+    attempt = LabExamAttempt.objects.filter(exam=exam, student=request.user).prefetch_related(
+        "assigned_questions__question", "assigned_questions__question__module"
+    ).first()
+    if not attempt and exam.is_open_for_students and not request.user.is_faculty_like:
+        attempt, error = _get_or_create_lab_exam_attempt(exam, request.user)
+        if error:
+            messages.error(request, error)
+            return redirect("student_lab_exam_list")
+    if not attempt:
+        messages.info(request, "You have not started this lab exam.")
+        return redirect("student_lab_exam_list")
+    attempt.refresh_from_db()
+    assigned = list(attempt.assigned_questions.select_related("question", "question__module").all())
+    # solved status per question
+    qids = [aq.question_id for aq in assigned]
+    solved = set(
+        Submission.objects.filter(student=request.user, question_id__in=qids, status=Submission.Status.ACCEPTED)
+        .values_list("question_id", flat=True)
+    ) if qids else set()
+    for aq in assigned:
+        aq.solved = aq.question_id in solved
+    return render(request, "student/lab_exam_detail.html", {
+        "exam": exam,
+        "attempt": attempt,
+        "assigned": assigned,
+        "solved_count": len(solved),
+        "remaining_seconds": attempt.remaining_seconds if attempt.is_active else 0,
+    })
+
+
+@login_required
+def student_lab_exam_finish(request, exam_id):
+    if request.method != "POST":
+        return redirect("student_lab_exam_detail", exam_id=exam_id)
+    exam = get_object_or_404(LabExam, pk=exam_id, is_active=True)
+    attempt = get_object_or_404(LabExamAttempt, exam=exam, student=request.user)
+    if not attempt.finished_at:
+        attempt.finished_at = timezone.now()
+        attempt.save(update_fields=["finished_at"])
+        messages.success(request, "Your lab exam has been submitted. You can review your results below.")
+    return redirect("student_lab_exam_detail", exam_id=exam.id)
+
+
+@login_required
+def faculty_lab_exam_list(request):
+    faculty_required(request.user)
+    managed_courses = request.user.managed_courses.all()
+    exams = LabExam.objects.filter(course__in=managed_courses).select_related("course", "module").order_by("-exam_date", "-created_at")
+    for exam in exams:
+        _sync_lab_exam_state(exam)
+        exam.pool_available = _lab_exam_pool(exam).count()
+        exam.attempt_count = exam.attempts.count()
+    return render(request, "faculty/lab_exam_list.html", {"exams": exams})
+
+
+@login_required
+def faculty_lab_exam_form(request, exam_id=None):
+    faculty_required(request.user)
+    exam = get_object_or_404(LabExam, pk=exam_id) if exam_id else None
+    if exam and exam.course not in request.user.managed_courses.all():
+        raise PermissionDenied
+    from .forms import LabExamForm
+    form = LabExamForm(request.POST or None, instance=exam, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        obj = form.save(commit=False)
+        if not obj.created_by_id:
+            obj.created_by = request.user
+        # If exam was running and key params changed drastically, keep state sane (simple: don't auto-restart)
+        if exam and exam.status == LabExam.Status.RUNNING and (obj.duration_minutes != exam.duration_minutes):
+            # leave running; deadline derives from started_at+duration
+            pass
+        obj.save()
+        messages.success(request, "Lab exam saved.")
+        return redirect("faculty_lab_exam_detail", exam_id=obj.id)
+    # pool info hint
+    pool_count = None
+    if exam:
+        pool_count = _lab_exam_pool(exam).count()
+    return render(request, "faculty/lab_exam_form.html", {"form": form, "exam": exam, "pool_count": pool_count})
+
+
+@login_required
+def faculty_lab_exam_detail(request, exam_id):
+    faculty_required(request.user)
+    exam = get_object_or_404(LabExam.objects.select_related("course", "module"), pk=exam_id)
+    if exam.course not in request.user.managed_courses.all():
+        raise PermissionDenied
+    exam = _sync_lab_exam_state(exam)
+    attempts = exam.attempts.select_related("student").prefetch_related("assigned_questions__question").order_by("-started_at")
+    rows = []
+    for a in attempts:
+        qids = list(a.assigned_questions.values_list("question_id", flat=True))
+        solved = Submission.objects.filter(
+            student=a.student, question_id__in=qids, status=Submission.Status.ACCEPTED
+        ).values("question_id").distinct().count() if qids else 0
+        rows.append({"attempt": a, "assigned_count": len(qids), "solved_count": solved})
+    pool_count = _lab_exam_pool(exam).count()
+    return render(request, "faculty/lab_exam_detail.html", {
+        "exam": exam, "attempt_rows": rows, "pool_count": pool_count,
+        "remaining_seconds": exam.remaining_seconds if exam.is_running else 0,
+    })
+
+
+@login_required
+@require_POST
+def faculty_lab_exam_start(request, exam_id):
+    faculty_required(request.user)
+    exam = get_object_or_404(LabExam, pk=exam_id)
+    if exam.course not in request.user.managed_courses.all():
+        raise PermissionDenied
+    exam = _sync_lab_exam_state(exam)
+    pool = _lab_exam_pool(exam)
+    if pool.count() < max(1, exam.question_count):
+        messages.error(request, "Not enough lab-manual questions in the selected pool to start this exam. Add lab-manual questions or reduce the question count.")
+        return redirect("faculty_lab_exam_detail", exam_id=exam.id)
+    if exam.status == LabExam.Status.RUNNING and exam.is_running:
+        messages.info(request, "This lab exam is already running.")
+        return redirect("faculty_lab_exam_detail", exam_id=exam.id)
+    exam.status = LabExam.Status.RUNNING
+    exam.started_at = timezone.now()
+    exam.ended_at = None
+    exam.is_active = True
+    exam.save(update_fields=["status", "started_at", "ended_at", "is_active"])
+    # Notify eligible students
+    try:
+        students = User.objects.filter(
+            role=User.Role.STUDENT,
+            semester__gte=exam.course.available_from_semester or 1,
+        )
+        notifications = [
+            Notification(
+                recipient=s,
+                notification_type=Notification.Type.QUIZ_ALERT,
+                title=f"Lab Exam Started: {exam.title}",
+                message=f"A lab exam has started in {exam.course.name}. Duration: {exam.duration_minutes} minutes. Open it now from Lab Exams.",
+            ) for s in students
+        ]
+        if notifications:
+            Notification.objects.bulk_create(notifications)
+        messages.success(request, f"Lab exam started. {len(notifications)} student(s) notified.")
+    except Exception:
+        logger.exception("Failed to notify students for lab exam %s", exam.pk)
+        messages.success(request, "Lab exam started.")
+    return redirect("faculty_lab_exam_detail", exam_id=exam.id)
+
+
+@login_required
+@require_POST
+def faculty_lab_exam_end(request, exam_id):
+    faculty_required(request.user)
+    exam = get_object_or_404(LabExam, pk=exam_id)
+    if exam.course not in request.user.managed_courses.all():
+        raise PermissionDenied
+    if exam.status != LabExam.Status.ENDED:
+        exam.status = LabExam.Status.ENDED
+        exam.ended_at = timezone.now()
+        exam.save(update_fields=["status", "ended_at"])
+    messages.success(request, "Lab exam ended.")
+    return redirect("faculty_lab_exam_detail", exam_id=exam.id)
+
+
+
 # ─── FACULTY RAG AGENT API ENDPOINTS ───
 
 from django.http import JsonResponse
@@ -3293,6 +3565,8 @@ def _parse_agent_request_data(request):
         pass
 
 
+    if not isinstance(data, dict):
+        data = {}
     if not data and request.POST:
         data = request.POST.dict()
 
@@ -3312,12 +3586,12 @@ MODULE_CATEGORY_LANGUAGE = {
     "java_programming": "java",
     "c_programming": "c",
 }
-UNSUPPORTED_GENERATION_CATEGORIES = {"dbms_module"}  # SQL can't be generated/validated by this pipeline
+UNSUPPORTED_GENERATION_CATEGORIES = {"dbms_module", "dbms-sql", "dbms_sql"}
 
 
 def module_generation_language(module):
     """Language for generated questions in `module`, or None if generation isn't supported there."""
-    if module.category in UNSUPPORTED_GENERATION_CATEGORIES:
+    if is_dbms_module(module):
         return None
     return MODULE_CATEGORY_LANGUAGE.get(module.category, "c")
 
@@ -3375,10 +3649,38 @@ def _expire_stale_jobs(jobs):
     now = timezone.now()
     stale = jobs.filter(
         Q(status=GenerationJob.Status.RUNNING, started_at__lt=now - STALE_RUNNING_JOB)
+        | Q(status=GenerationJob.Status.RUNNING, started_at__isnull=True, created_at__lt=now - STALE_RUNNING_JOB)
         | Q(status=GenerationJob.Status.QUEUED, created_at__lt=now - STALE_QUEUED_JOB)
     )
     stale.update(status=GenerationJob.Status.FAILED, finished_at=now, progress="",
                  error="Generation did not finish (the generation worker was restarted or unavailable). Please try again.")
+
+
+def _expire_stale_submissions(submissions=None):
+    """Mark submissions stuck in PENDING/RUNNING as failed so they don't remain wedged forever."""
+    cutoff = timezone.now() - datetime.timedelta(minutes=10)
+    submissions = Submission.objects.all() if submissions is None else submissions
+    submissions.filter(
+        status__in=[Submission.Status.PENDING, Submission.Status.RUNNING],
+        manually_graded=False,
+        submitted_at__lt=cutoff,
+    ).update(
+        status=Submission.Status.INTERNAL_ERROR,
+        error_output="Timed out while waiting for evaluation. Please resubmit.",
+        judged_at=timezone.now(),
+    )
+
+
+def _queue_submission_evaluation(submission):
+    try:
+        evaluate_submission_task.delay(submission.pk)
+        return True
+    except Exception:
+        logger.exception("Could not queue evaluation for submission %s", submission.pk)
+        Submission.objects.filter(pk=submission.pk, status=Submission.Status.PENDING, manually_graded=False).update(
+            status=Submission.Status.INTERNAL_ERROR, judged_at=timezone.now(),
+            error_output="The evaluation worker is unavailable. Your code is saved; please retry later.")
+        return False
 
 
 @login_required
@@ -3406,8 +3708,12 @@ def faculty_agent_generate_api(request):
         count = 1
     document_ids = []
     if data.get("document_id"):
+        try:
+            document_id = int(data["document_id"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Unknown study material"}, status=400)
         doc = RagDocument.objects.filter(
-            pk=data.get("document_id"), source=RagDocument.Source.UPLOAD, uploaded_by=request.user
+            pk=document_id, source=RagDocument.Source.UPLOAD, uploaded_by=request.user
         ).first()
         if not doc:
             return JsonResponse({"error": "Unknown study material"}, status=400)
@@ -3418,43 +3724,61 @@ def faculty_agent_generate_api(request):
     if difficulty not in ("easy", "medium", "hard", "mixed"):
         return JsonResponse({"error": "Invalid difficulty"}, status=400)
 
-    _expire_stale_jobs(GenerationJob.objects.filter(created_by=request.user))
-    active = GenerationJob.objects.filter(
-        created_by=request.user, status__in=[GenerationJob.Status.QUEUED, GenerationJob.Status.RUNNING]
-    ).first()
-    if active:
-        return JsonResponse({"error": "You already have a generation running.", "job_id": active.pk}, status=429)
-    since = timezone.now() - datetime.timedelta(days=1)
-    if GenerationJob.objects.filter(created_by=request.user, created_at__gte=since).count() >= GENERATION_JOBS_PER_DAY:
-        return JsonResponse({"error": "Daily generation limit reached."}, status=429)
-
-    job = GenerationJob.objects.create(
-        created_by=request.user,
-        params={"topic": topic, "difficulty": difficulty, "language": language, "count": count,
-                "prompt": custom_prompt, "document_ids": document_ids,
-                "module_id": module.pk, "module_name": module.name,
-                "course_name": module.course.name if module.course else ""},
-    )
-    generate_questions_task.delay(job.pk)
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        _expire_stale_jobs(GenerationJob.objects.filter(created_by=request.user))
+        active = GenerationJob.objects.filter(
+            created_by=request.user, status__in=[GenerationJob.Status.QUEUED, GenerationJob.Status.RUNNING]
+        ).first()
+        if active:
+            return JsonResponse({"error": "You already have a generation running.", "job_id": active.pk}, status=429)
+        since = timezone.now() - datetime.timedelta(days=1)
+        if GenerationJob.objects.filter(created_by=request.user, created_at__gte=since).count() >= GENERATION_JOBS_PER_DAY:
+            return JsonResponse({"error": "Daily generation limit reached."}, status=429)
+        job = GenerationJob.objects.create(
+            created_by=request.user,
+            params={"topic": topic, "difficulty": difficulty, "language": language, "count": count,
+                    "prompt": custom_prompt, "document_ids": document_ids,
+                    "module_id": module.pk, "module_name": module.name,
+                    "course_name": module.course.name if module.course else ""},
+        )
+    try:
+        generate_questions_task.delay(job.pk)
+    except Exception:
+        logger.exception("Could not queue generation job %s", job.pk)
+        GenerationJob.objects.filter(pk=job.pk, status=GenerationJob.Status.QUEUED).update(
+            status=GenerationJob.Status.FAILED, finished_at=timezone.now(), progress="",
+            error="The generation worker is unavailable. Please try again later.",
+        )
+        return JsonResponse({"error": "The generation worker is unavailable. Please try again later."}, status=503)
+    job.refresh_from_db()
     return JsonResponse({"success": True, "job_id": job.pk, "status": job.status, "language": language,
                          "topic": topic, "module": {"id": module.pk, "name": module.name}}, status=202)
 
 
 def _job_question_payload(q, index, saved):
+    # Checkpoints can be partial: a worker can stop after validating only part
+    # of a candidate. Never let one incomplete checkpoint 500 the job endpoint.
+    q = q if isinstance(q, dict) else {}
     return {
         "index": index,
-        "title": q["title"],
-        "difficulty": q["difficulty"],
-        "language": q["language"],
+        "title": q.get("title") or "Untitled checkpoint",
+        "difficulty": q.get("difficulty") or "",
+        "language": q.get("language") or "",
         "description": _compose_generated_description(q),
-        "starter_code": q["starter_code"],
-        "reference_solution": q["reference_solution"],
+        "starter_code": q.get("starter_code") or "",
+        "reference_solution": q.get("reference_solution") or "",
         "test_cases": [
-            {"input": t["input"], "expected_output": t["expected_output"], "is_sample": i < 2}
-            for i, t in enumerate(q["tests"])
+            {
+                "input": t.get("input", ""),
+                "expected_output": t.get("expected_output", ""),
+                "is_sample": i < 2,
+            }
+            for i, t in enumerate(q.get("tests") or [])
+            if isinstance(t, dict)
         ],
-        "citations": q["citations"],
-        "validation": q.get("validation", {}),
+        "citations": q.get("citations") or [],
+        "validation": q.get("validation") or {},
         "saved_question_id": saved.get(str(index)),
     }
 
@@ -3476,6 +3800,7 @@ def faculty_agent_job_api(request, job_id):
         "progress": job.progress,
         "error": job.error,
         "questions": [_job_question_payload(q, i, saved) for i, q in enumerate(result.get("accepted", []))],
+        "checkpoints": [_job_question_payload(q, i, saved) for i, q in enumerate(result.get("checkpoints", []))],
         "rejected": [
             {"stage": r.get("stage"), "detail": r.get("detail"), "target": r.get("target"), "attempt": r.get("attempt")}
             for r in result.get("rejected", [])
@@ -3489,9 +3814,23 @@ def faculty_agent_job_api(request, job_id):
 
 
 def _compose_generated_description(q):
-    parts = [q["statement"].strip(), "Input Format:\n" + q["input_format"].strip(), "Output Format:\n" + q["output_format"].strip()]
-    if q.get("constraints"):
-        parts.append("Constraints:\n" + "\n".join(f"- {c}" for c in q["constraints"]))
+    def text(key):
+        value = q.get(key)
+        return str(value).strip() if value is not None else ""
+
+    parts = []
+    statement, input_format, output_format = text("statement"), text("input_format"), text("output_format")
+    if statement:
+        parts.append(statement)
+    if input_format:
+        parts.append("Input Format:\n" + input_format)
+    if output_format:
+        parts.append("Output Format:\n" + output_format)
+    constraints = q.get("constraints") or []
+    if constraints:
+        parts.append("Constraints:\n" + "\n".join(f"- {c}" for c in constraints))
+    if not parts and text("description"):
+        parts.append(text("description"))
     return "\n\n".join(parts)
 
 
@@ -3533,8 +3872,15 @@ def faculty_agent_upload_api(request):
         )
     except RetrievalError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
-    embed_document_task.delay(doc.pk)
-    return JsonResponse({"success": True, "document_id": doc.pk, "title": doc.title, "chunks": doc.chunks.count()})
+    embedding_status = "queued"
+    try:
+        embed_document_task.delay(doc.pk)
+    except Exception:
+        logger.exception("Could not queue embeddings for document %s", doc.pk)
+        embedding_status = "unavailable"
+    return JsonResponse({"success": True, "document_id": doc.pk, "title": doc.title, "chunks": doc.chunks.count(),
+                         "embedding_status": embedding_status,
+                         "message": "Study material is ready for keyword retrieval; embeddings are optional."})
 
 
 @login_required
@@ -3555,52 +3901,64 @@ def faculty_agent_add_question_api(request):
 
 def _add_question_from_job(request, data):
     """Save a validated generated question using the server-side job result (client data is not trusted)."""
-    job = get_object_or_404(GenerationJob, pk=data.get("job_id"), created_by=request.user, status=GenerationJob.Status.DONE)
     try:
+        job_id = int(data.get("job_id"))
         index = int(data.get("index", 0))
-        q = job.result["accepted"][index]
-        # Module-first jobs save into the module they were generated for; older jobs
-        # (no module in params) still take the module chosen at save time.
-        module_id = job.params.get("module_id") or data.get("module_id")
-        module = get_faculty_modules(request.user).get(pk=int(module_id))
-    except (KeyError, IndexError, TypeError, ValueError, Module.DoesNotExist):
+        if index < 0:
+            raise ValueError("Negative question index")
+    except (TypeError, ValueError):
         return JsonResponse({"error": "Invalid job question or module"}, status=400)
-    saved = job.result.setdefault("saved", {})
-    if str(index) in saved:
-        return JsonResponse({"error": "This question was already saved.", "question_id": saved[str(index)]}, status=409)
-
-    base_slug = slugify(q["title"])[:150] or "question"
-    slug, counter = base_slug, 1
-    while Question.objects.filter(module=module, slug=slug).exists():
-        slug, counter = f"{base_slug}-{counter}", counter + 1
-    lang_ids = {"c": 50, "cpp": 54, "java": 62, "python": 71}
-    tests = q["tests"]
-    question = Question.objects.create(
-        module=module,
-        title=q["title"][:160],
-        slug=slug,
-        description=_compose_generated_description(q),
-        difficulty=q["difficulty"],
-        sample_input=tests[0]["input"],
-        sample_output=tests[0]["expected_output"],
-        starter_code=q["starter_code"],
-        language_id=lang_ids[q["language"]],
-        created_by=request.user,
-        is_mandatory=False,
-        is_active=False,  # pending faculty review
-    )
-    for i, t in enumerate(tests, 1):
-        TestCase.objects.create(question=question, stdin=t["input"], expected_output=t["expected_output"],
-                                is_sample=i <= 2, order=i)
-    saved[str(index)] = question.pk
-    job.save(update_fields=["result"])
+    try:
+        with transaction.atomic():
+            job = get_object_or_404(GenerationJob.objects.select_for_update(), pk=job_id, created_by=request.user,
+                                   status__in=[GenerationJob.Status.DONE, GenerationJob.Status.FAILED])
+            try:
+                q = job.result["accepted"][index]
+                module_id = job.params.get("module_id") or data.get("module_id")
+                module = get_faculty_modules(request.user).get(pk=int(module_id))
+                # Lock the module too, so simultaneous saves from different jobs
+                # cannot choose the same slug.
+                module = Module.objects.select_for_update().get(pk=module.pk)
+                if q["language"] not in RAG_LANGUAGE_NAMES:
+                    raise ValueError("Unknown language")
+                if job.params.get("module_id") and q["language"] != module_generation_language(module):
+                    return JsonResponse({"error": "The module's language changed. Generate a new question for it."}, status=400)
+                tests = q["tests"]
+                if len(tests) < 4:
+                    raise ValueError("Missing validated tests")
+            except (KeyError, IndexError, TypeError, ValueError, Module.DoesNotExist):
+                return JsonResponse({"error": "Invalid job question or module"}, status=400)
+            saved = job.result.setdefault("saved", {})
+            if str(index) in saved:
+                return JsonResponse({"error": "This question was already saved.", "question_id": saved[str(index)]}, status=409)
+            base_slug = slugify(q["title"])[:150] or "question"
+            slug, counter = base_slug, 1
+            while Question.objects.filter(module=module, slug=slug).exists():
+                slug, counter = f"{base_slug}-{counter}", counter + 1
+            lang_ids = {"c": 50, "cpp": 54, "java": 62, "python": 71}
+            question = Question.objects.create(
+                module=module, title=q["title"][:160], slug=slug, description=_compose_generated_description(q),
+                difficulty=q["difficulty"], sample_input=tests[0]["input"], sample_output=tests[0]["expected_output"],
+                starter_code=q["starter_code"], language_id=lang_ids[q["language"]], created_by=request.user,
+                is_mandatory=False, is_active=False,
+            )
+            for i, test in enumerate(tests, 1):
+                TestCase.objects.create(question=question, stdin=test["input"], expected_output=test["expected_output"],
+                                        is_sample=i <= 2, order=i)
+            saved[str(index)] = question.pk
+            job.save(update_fields=["result"])
+    except Http404:
+        raise
+    except Exception:
+        logger.exception("Could not save question %s from generation job %s", index, job_id)
+        return JsonResponse({"error": "The question could not be saved. No partial question was added; please retry."}, status=503)
 
     from django.urls import reverse
     return JsonResponse({
         "success": True,
         "message": f"'{question.title}' saved to {module.name} as inactive (pending review). Activate it from the question bank when ready.",
         "question_id": question.pk,
-        "question_url": reverse("question_detail", args=[question.pk]),
+        "question_url": reverse("faculty_question_edit", args=[question.pk]),
         "edit_url": reverse("faculty_question_edit", args=[question.pk]),
     })
 

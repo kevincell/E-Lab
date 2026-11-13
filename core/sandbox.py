@@ -448,16 +448,46 @@ def run_c_code(source_code, stdin="", expected_output="",
     )
 
 
-def inject_headers(source_code, starter_code):
-    """Prepend #include and import statements from starter_code if missing in source_code."""
+# Header/import keyword prefixes that are valid for each sandbox language.
+# Injection only ever prepends lines the *resolved* language can parse, so a
+# Python or Java submission can never receive stray C-style "#include" lines.
+_LANGUAGE_HEADER_PREFIXES = {
+    "c": ("#include",),
+    "cpp": ("#include",),
+    "java": ("import ",),
+    "python": ("import ", "from "),
+}
+
+
+def starter_code_for_language(primary_starter, starter_codes, language_id):
+    """Pick the starter scaffold matching `language_id` (falls back to primary)."""
+    if starter_codes and language_id is not None:
+        per_language = (starter_codes or {}).get(str(language_id))
+        if per_language and str(per_language).strip():
+            return per_language
+    return primary_starter
+
+
+def inject_headers(source_code, starter_code, language=None):
+    """Prepend header/import statements from starter_code if missing in source_code.
+
+    `language` is the resolved sandbox language ("c", "cpp", "java", "python",
+    "sql", ...). Only lines the language can actually parse are injected; the
+    legacy behaviour (any "#include"/"import" line, regardless of language) is
+    retained when `language` is None for callers that have not resolved it yet.
+    """
     if not starter_code or not source_code:
+        return source_code
+
+    prefixes = _LANGUAGE_HEADER_PREFIXES.get(language, ("#include", "import ", "from ")) if language is None else _LANGUAGE_HEADER_PREFIXES.get(language, ())
+    if not prefixes:
         return source_code
 
     injected_lines = []
 
     for line in starter_code.splitlines():
         line_stripped = line.strip()
-        if line_stripped.startswith("#include") or line_stripped.startswith("import "):
+        if any(line_stripped.startswith(prefix) for prefix in prefixes):
             # Only inject if the exact line is not already present
             if line_stripped not in source_code:
                 # Also check for near-duplicates (ignore whitespace differences)

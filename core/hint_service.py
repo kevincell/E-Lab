@@ -1,88 +1,117 @@
-"""
-Student-facing hint flow (T3).
+"""Progressive tutor hints: immediate fallback, isolated caches and owned jobs.
 
-Hints are three progressive, LLM-generated, leak-checked hints per
-(question, language), produced by core.llm_hints in a Celery task and stored
-in Redis (L1) and GeneratedHintSet (L2, durable). Unlocking never waits on the
-model: if the set isn't ready yet the student gets a deterministic,
-language-aware fallback immediately (hint_type "diagnostic"), and that row is
-upgraded when the LLM set arrives (the UI announces the upgrade).
-
-Hints never affect points (see core.points).
+Unlocks stay capped at three per student/question. Changing language or editing
+a question refreshes those same tiers; it neither spends nor resets unlocks.
+Hidden test data is never used in student-facing diagnostic text.
 """
 import json
 import logging
 import os
 import re
+import uuid
+from types import SimpleNamespace
 
 from django.core.cache import cache
+from django.db import transaction
+from django.db.models import Q
 
 from . import llm_hints
-from .models import GeneratedHintSet, StudentQuestionHint, Submission
+from .models import GeneratedHintSet, Question, StudentQuestionHint, Submission, User
 from .sandbox import language_for_id
 
 logger = logging.getLogger(__name__)
 
 MAX_HINTS_PER_QUESTION = 3
-UNLOCKS_PER_MINUTE = 10  # per student, across all questions (each question is also capped at 3)
-# Sending the student's own code to the model makes hints more specific but
-# much less cacheable (one CPU generation per distinct code). Off by default.
+UNLOCKS_PER_MINUTE = 10
 HINTS_USE_STUDENT_CODE = os.environ.get("HINTS_USE_STUDENT_CODE", "false").lower() == "true"
-SUPPORTED_LANGUAGES = ("c", "cpp", "python", "java")
-
-QUEUE_EXPIRY = 600  # seconds a queued generation may wait for the llm worker
+PROGRAMMING_LANGUAGES = ("c", "cpp", "python", "java")
+SUPPORTED_LANGUAGES = PROGRAMMING_LANGUAGES + ("sql",)
+LANGUAGE_IDS = {"c": 50, "cpp": 54, "java": 62, "python": 71, "sql": 82}
+QUEUE_EXPIRY = 600
 _INFLIGHT_KEY = "hints:inflight:{key}"
 _FAILED_KEY = "hints:failed:{key}"
 
 
+def hint_context(question, subquestion=None):
+    """Use the displayed part's content without changing the main-question cap.
+
+    The durable cache still belongs to the main question; the fingerprint also
+    contains the part identity, so even identical parts cannot share a context.
+    Only the selected part's examples and hidden-test digest are used.
+    """
+    if subquestion is None:
+        return question
+    if subquestion.main_question_id != question.pk:
+        raise ValueError("The selected part does not belong to this question")
+    fields = ("title", "description", "difficulty", "sample_input", "sample_output", "starter_code",
+              "starter_codes", "language_id", "allow_multiple_languages", "time_limit", "memory_limit_kb")
+    return SimpleNamespace(
+        **{field: getattr(subquestion, field) for field in fields},
+        id=question.pk, module=question.module, module_id=question.module_id,
+        subquestion_id=subquestion.pk, subquestion_type=subquestion.type, test_cases=subquestion.test_cases,
+    )
+
+
 def resolve_language(question, language_id=None):
-    """Language for hints: the student's choice if the question allows it, else the question's language."""
+    """A SQL question never resolves to a programming-language hint."""
     default = language_for_id(question.language_id)
+    if default == "sql":
+        return "sql"
     if language_id and question.allow_multiple_languages:
         try:
             chosen = language_for_id(int(language_id))
         except (TypeError, ValueError):
             chosen = default
-        if chosen in SUPPORTED_LANGUAGES:
+        if chosen in PROGRAMMING_LANGUAGES:
             return chosen
     return default if default in SUPPORTED_LANGUAGES else llm_hints.DEFAULT_LANGUAGE
 
 
-def student_code_digest(student, question):
-    """Cache-key digest of the student's code ("-" unless HINTS_USE_STUDENT_CODE)."""
-    return _code_digest(student, question)[0]
+def _latest_submission(student, question, language, subquestion=None):
+    return Submission.objects.filter(
+        student=student, question=question, language_id=LANGUAGE_IDS[language], subquestion=subquestion,
+    ).order_by("-id").first()
 
 
-def _code_digest(student, question):
+def _code_digest(student, question, language=None, subquestion=None):
     if not HINTS_USE_STUDENT_CODE or student is None:
         return "-", None
-    latest = Submission.objects.filter(student=student, question=question).order_by("-id").first()
+    latest = _latest_submission(student, question, language or resolve_language(hint_context(question, subquestion)), subquestion)
     code = latest.code if latest else None
     return llm_hints.code_hash(code), code
 
 
-def get_hint_set(question, language, code_digest="-"):
-    """Return the cached/persisted list of 3 LLM hints, or None."""
-    key = llm_hints.cache_key(question, language, code_digest)
+def student_code_digest(student, question, language=None, subquestion=None):
+    return _code_digest(student, question, language, subquestion)[0]
+
+
+def get_hint_set(question, language, code_digest="-", subquestion=None):
+    """Both cache layers use the content fingerprint, prompt version and model."""
+    language = llm_hints.language_key(language)
+    context = hint_context(question, subquestion)
+    key = llm_hints.cache_key(context, language, code_digest)
     hints = cache.get(key)
-    if hints:
+    if _valid_set(hints):
         return hints
     row = GeneratedHintSet.objects.filter(
-        question=question,
-        language=language,
-        difficulty=question.difficulty,
-        code_hash=code_digest,
-        prompt_version=llm_hints.PROMPT_VERSION,
+        question=question, language=language, difficulty=context.difficulty, code_hash=code_digest,
+        prompt_version=llm_hints.PROMPT_VERSION, model_name=llm_hints.HINT_MODEL,
+        question_fingerprint=llm_hints.question_fingerprint(context),
     ).first()
-    if row:
+    if row and _valid_set(row.hints):
         cache.set(key, row.hints, llm_hints.CACHE_TTL)
         return row.hints
     return None
 
 
-def generation_status(question, language, code_digest="-"):
-    key = llm_hints.cache_key(question, language, code_digest)
-    if get_hint_set(question, language, code_digest):
+def _valid_set(hints):
+    return isinstance(hints, list) and len(hints) == MAX_HINTS_PER_QUESTION and all(
+        isinstance(text, str) and text.strip() for text in hints)
+
+
+def generation_status(question, language, code_digest="-", subquestion=None):
+    key = llm_hints.cache_key(hint_context(question, subquestion), language, code_digest)
+    if get_hint_set(question, language, code_digest, subquestion):
         return "complete"
     if cache.get(_INFLIGHT_KEY.format(key=key)):
         return "generating"
@@ -91,78 +120,121 @@ def generation_status(question, language, code_digest="-"):
     return "pending"
 
 
-def enqueue_hint_generation(question, language, code_digest="-", student_id=None):
-    """Queue one background generation per (question, language, code) — deduplicated."""
-    key = llm_hints.cache_key(question, language, code_digest)
-    if cache.get(_FAILED_KEY.format(key=key)):
-        return False  # model recently failed for this key; fallback stays until backoff expires
-    # Covers the time the task may wait in the single-worker llm queue (it
-    # expires after QUEUE_EXPIRY) plus its own run time, so a queued job isn't
-    # duplicated by later unlocks while it waits.
-    if not cache.add(_INFLIGHT_KEY.format(key=key), 1, QUEUE_EXPIRY + llm_hints.HINT_TIMEOUT * llm_hints.HINT_ATTEMPTS + 60):
+def owns_generation(key, owner_token):
+    return owner_token is None or cache.get(_INFLIGHT_KEY.format(key=key)) == owner_token
+
+
+def enqueue_hint_generation(question, language, code_digest="-", student_id=None, subquestion=None):
+    """Deduplicate jobs; queue errors release ownership and allow safe fallback."""
+    language = llm_hints.language_key(language)
+    key = llm_hints.cache_key(hint_context(question, subquestion), language, code_digest)
+    if get_hint_set(question, language, code_digest, subquestion) or cache.get(_FAILED_KEY.format(key=key)):
+        return False
+    token = uuid.uuid4().hex
+    ttl = QUEUE_EXPIRY + llm_hints.HINT_TIMEOUT * llm_hints.HINT_ATTEMPTS + 60
+    if not cache.add(_INFLIGHT_KEY.format(key=key), token, ttl):
         return False
     from .tasks import generate_hint_set_task
 
-    generate_hint_set_task.apply_async(args=[question.id, language, code_digest, student_id], expires=QUEUE_EXPIRY)
+    try:
+        kwargs = {"generation_key": key, "owner_token": token}
+        if subquestion is not None:
+            kwargs["subquestion_id"] = subquestion.pk
+        generate_hint_set_task.apply_async(
+            args=[question.id, language, code_digest, student_id],
+            kwargs=kwargs, expires=QUEUE_EXPIRY,
+        )
+    except Exception:
+        logger.exception("Could not queue hints for Q%s (%s)", question.pk, language)
+        mark_generation_finished(question, language, code_digest, True, key, token)
+        return False
     return True
 
 
-def store_hint_set(question, language, code_digest, hints, student_id=None):
-    GeneratedHintSet.objects.update_or_create(
-        question=question,
-        language=language,
-        difficulty=question.difficulty,
-        code_hash=code_digest,
-        prompt_version=llm_hints.PROMPT_VERSION,
-        defaults={"hints": hints, "model_name": llm_hints.HINT_MODEL},
-    )
-    cache.set(llm_hints.cache_key(question, language, code_digest), hints, llm_hints.CACHE_TTL)
-    # Upgrade fallback rows students already unlocked for this question+language.
-    # The UI polls and announces "AI Tutor hint updated", so this is not silent.
-    # A set generated from one student's code only upgrades that student's rows.
-    rows = StudentQuestionHint.objects.filter(question=question, language=language, hint_type="diagnostic")
-    if code_digest != "-":
-        if student_id is None:
-            return
-        rows = rows.filter(student_id=student_id)
-    for tier, text in enumerate(hints, start=1):
-        rows.filter(hint_number=tier).update(hint_text=text, hint_type="local_llm")
+def store_hint_set(question, language, code_digest, hints, student_id=None, generation_key=None, owner_token=None,
+                   subquestion=None):
+    """Do not let a stale job save or upgrade a newer question/code context."""
+    if not _valid_set(hints):
+        raise ValueError("Expected three non-empty hint strings")
+    language = llm_hints.language_key(language)
+    with transaction.atomic():
+        current = Question.objects.select_for_update().filter(pk=question.pk, is_active=True).first()
+        if current is None:
+            return False
+        part = None
+        if subquestion is not None:
+            part = current.subquestions.select_for_update().filter(pk=subquestion.pk, is_active=True).first()
+            if part is None:
+                return False
+        context = hint_context(current, part)
+        key = llm_hints.cache_key(context, language, code_digest)
+        if (generation_key and key != generation_key) or not owns_generation(key, owner_token):
+            return False
+        if code_digest != "-":
+            latest = Submission.objects.filter(
+                student_id=student_id, question=current, language_id=LANGUAGE_IDS[language], subquestion=part,
+            ).order_by("-id").first()
+            if not latest or llm_hints.code_hash(latest.code) != code_digest:
+                return False
+        GeneratedHintSet.objects.update_or_create(
+            question=current, language=language, difficulty=context.difficulty, code_hash=code_digest,
+            prompt_version=llm_hints.PROMPT_VERSION, model_name=llm_hints.HINT_MODEL,
+            question_fingerprint=llm_hints.question_fingerprint(context), defaults={"hints": hints},
+        )
+        compatible_contexts = Q(context_key=key)
+        if part is None:
+            compatible_contexts |= Q(context_key="")  # legacy main-question fallback rows
+        rows = StudentQuestionHint.objects.filter(
+            question=current, language=language, hint_type="diagnostic",
+        ).filter(compatible_contexts)
+        if code_digest != "-":
+            rows = rows.filter(student_id=student_id) if student_id is not None else rows.none()
+        for tier, text in enumerate(hints, 1):
+            rows.filter(hint_number=tier).update(hint_text=text, hint_type="local_llm", context_key=key)
+    cache.set(key, hints, llm_hints.CACHE_TTL)
+    return True
 
 
-def mark_generation_finished(question, language, code_digest, failed):
-    key = llm_hints.cache_key(question, language, code_digest)
+def mark_generation_finished(question, language, code_digest, failed, generation_key=None, owner_token=None,
+                             subquestion=None):
+    key = generation_key or llm_hints.cache_key(hint_context(question, subquestion), language, code_digest)
+    if not owns_generation(key, owner_token):
+        return
     cache.delete(_INFLIGHT_KEY.format(key=key))
     if failed:
         cache.set(_FAILED_KEY.format(key=key), 1, llm_hints.FAILURE_BACKOFF)
+    else:
+        cache.delete(_FAILED_KEY.format(key=key))
 
 
-def get_student_hints_for_question(student, question):
-    """
-    Returns existing unlocked hints for a student and question, along with metadata.
-    """
-    if not student.is_authenticated:
-        return {
-            "hints": [],
-            "unlocked_count": 0,
-            "max_hints": MAX_HINTS_PER_QUESTION,
-            "can_unlock_more": False,
-        }
-
-    hints = list(
-        StudentQuestionHint.objects.filter(student=student, question=question).order_by("hint_number")
-    )
+def get_student_hints_for_question(student, question, language=None, subquestion=None):
+    context = hint_context(question, subquestion)
+    language = language or resolve_language(context)
+    if not student or not student.is_authenticated:
+        return {"hints": [], "unlocked_count": 0, "max_hints": MAX_HINTS_PER_QUESTION,
+                "can_unlock_more": False, "next_hint_number": None}
+    hints = list(StudentQuestionHint.objects.filter(student=student, question=question).order_by("hint_number"))
+    if hints:
+        digest, _ = _code_digest(student, question, language, subquestion)
+        key = llm_hints.cache_key(context, language, digest)
+        ready = get_hint_set(question, language, digest, subquestion)
+        texts = ready or llm_hints.fallback_hints(context, language)
+        for hint in hints:
+            if hint.context_key != key or hint.language != language or (ready and hint.hint_type == "diagnostic"):
+                hint.hint_text = texts[hint.hint_number - 1]
+                hint.hint_type = "local_llm" if ready else "diagnostic"
+                hint.language, hint.context_key = language, key
+                hint.save(update_fields=["hint_text", "hint_type", "language", "context_key"])
+        if not ready and question.is_active and (subquestion is None or subquestion.is_active):
+            enqueue_hint_generation(question, language, digest, student.pk if HINTS_USE_STUDENT_CODE else None,
+                                    subquestion=subquestion)
     count = len(hints)
-    return {
-        "hints": hints,
-        "unlocked_count": count,
-        "max_hints": MAX_HINTS_PER_QUESTION,
-        "can_unlock_more": count < MAX_HINTS_PER_QUESTION,
-        "next_hint_number": count + 1 if count < MAX_HINTS_PER_QUESTION else None,
-    }
+    return {"hints": hints, "unlocked_count": count, "max_hints": MAX_HINTS_PER_QUESTION,
+            "can_unlock_more": count < MAX_HINTS_PER_QUESTION,
+            "next_hint_number": count + 1 if count < MAX_HINTS_PER_QUESTION else None}
 
 
 def can_unlock_now(student):
-    """Per-student budget so hint unlocks (and the LLM jobs they queue) can't be spammed."""
     key = f"hint-unlock:{student.id}"
     cache.add(key, 0, 60)
     try:
@@ -171,126 +243,91 @@ def can_unlock_now(student):
         return True
 
 
-def unlock_hint_for_question(student, question, language=None):
-    """
-    Unlock the next progressive hint (1..3) for `language`. Returns immediately:
-    the LLM hint if it's ready, otherwise a language-aware fallback, while the
-    LLM set is generated in the background. Capped at MAX_HINTS_PER_QUESTION.
-    """
+def unlock_hint_for_question(student, question, language=None, subquestion=None):
     if not student or not student.is_authenticated:
         return None
-
-    existing_count = StudentQuestionHint.objects.filter(student=student, question=question).count()
-    if existing_count >= MAX_HINTS_PER_QUESTION:
-        logger.info(f"Student {student.id} already has {existing_count} hints on Question {question.id}. Max reached.")
-        return None
-    next_hint_num = existing_count + 1
-
-    existing = StudentQuestionHint.objects.filter(
-        student=student, question=question, hint_number=next_hint_num
-    ).first()
-    if existing:
-        return existing
-
-    language = language or resolve_language(question)
-    code_digest, _code = _code_digest(student, question)
-    hints = get_hint_set(question, language, code_digest)
-    if hints:
-        llm_hints.bump("cache_hit")
-        hint_text, hint_type = hints[next_hint_num - 1], "local_llm"
-    else:
-        llm_hints.bump("cache_miss")
-        llm_hints.bump("fallback_used")
-        enqueue_hint_generation(question, language, code_digest, student.id if HINTS_USE_STUDENT_CODE else None)
-        hint_text = llm_hints.fallback_hints(question, language)[next_hint_num - 1]
-        hint_type = "diagnostic"
-
-    latest_sub = Submission.objects.filter(student=student, question=question).order_by("-id").first()
-    try:
-        hint_obj, _ = StudentQuestionHint.objects.get_or_create(
-            student=student,
-            question=question,
-            hint_number=next_hint_num,
-            defaults={
-                "submission": latest_sub,
-                "hint_text": hint_text,
-                "hint_type": hint_type,
-                "language": language,
-            },
+    context = hint_context(question, subquestion)
+    language = language or resolve_language(context)
+    digest, _ = _code_digest(student, question, language, subquestion)
+    key = llm_hints.cache_key(context, language, digest)
+    ready = get_hint_set(question, language, digest, subquestion)
+    texts = ready or llm_hints.fallback_hints(context, language)
+    with transaction.atomic():
+        # Serialise concurrent clicks, including the case with no hint rows yet.
+        User.objects.select_for_update().get(pk=student.pk)
+        count = StudentQuestionHint.objects.filter(student=student, question=question).count()
+        if count >= MAX_HINTS_PER_QUESTION:
+            return None
+        latest = _latest_submission(student, question, language, subquestion)
+        hint = StudentQuestionHint.objects.create(
+            student=student, question=question, submission=latest, hint_number=count + 1,
+            hint_text=texts[count], hint_type="local_llm" if ready else "diagnostic",
+            language=language, context_key=key,
         )
-        return hint_obj
-    except Exception as exc:
-        logger.error(f"Failed to save StudentQuestionHint: {exc}", exc_info=True)
-        return None
+    llm_hints.bump("cache_hit" if ready else "cache_miss")
+    if not ready:
+        llm_hints.bump("fallback_used")
+        enqueue_hint_generation(question, language, digest, student.pk if HINTS_USE_STUDENT_CODE else None,
+                                subquestion=subquestion)
+        hint.refresh_from_db()  # eager test workers may already have upgraded it
+    return hint
 
 
-def pregenerate_hints_for_question(question, force=False, languages=None):
-    """
-    Queue LLM hint generation for a question in each language students may use,
-    so hints are ready before a lab. Returns {language: status}.
-    """
+def pregenerate_hints_for_question(question, force=False, languages=None, subquestion=None):
+    if subquestion is None:
+        parts = list(question.subquestions.filter(is_active=True))
+        if parts:
+            return {f"{part.type}:{language}": state for part in parts
+                    for language, state in pregenerate_hints_for_question(question, force, languages, part).items()}
+    context = hint_context(question, subquestion)
     if languages is None:
-        languages = SUPPORTED_LANGUAGES if question.allow_multiple_languages else (resolve_language(question),)
+        languages = PROGRAMMING_LANGUAGES if context.allow_multiple_languages and resolve_language(context) != "sql" else (resolve_language(context),)
     results = {}
     for language in languages:
-        key = llm_hints.cache_key(question, language)
+        key = llm_hints.cache_key(context, language)
         if force:
-            cache.delete(key)
-            cache.delete(_FAILED_KEY.format(key=key))
-            GeneratedHintSet.objects.filter(
-                question=question, language=language, prompt_version=llm_hints.PROMPT_VERSION
-            ).delete()
-        elif get_hint_set(question, language):
-            results[language] = "cached"
-            continue
-        results[language] = "queued" if enqueue_hint_generation(question, language) else "in-progress"
+            cache.delete_many([key, _FAILED_KEY.format(key=key), _INFLIGHT_KEY.format(key=key)])
+            GeneratedHintSet.objects.filter(question=question, language=language, code_hash="-",
+                                            question_fingerprint=llm_hints.question_fingerprint(context)).delete()
+            StudentQuestionHint.objects.filter(question=question, language=language, context_key=key).update(hint_type="diagnostic")
+        enqueue_hint_generation(question, language, subquestion=subquestion)
+        results[language] = generation_status(question, language, subquestion=subquestion)
     return results
 
 
 def generate_hint_for_submission(submission):
-    """
-    Backwards-compatible wrapper: delegates to unlock_hint_for_question.
-    """
     if not submission or submission.status == Submission.Status.ACCEPTED:
         return None
-    return unlock_hint_for_question(
-        submission.student, submission.question, resolve_language(submission.question, submission.language_id)
-    )
+    return unlock_hint_for_question(submission.student, submission.question,
+                                    resolve_language(submission.subquestion or submission.question, submission.language_id),
+                                    subquestion=submission.subquestion)
 
 
 def _extract_failed_test_info(judge_output):
-    """Extracts first failing test case stdin and expected output."""
-    if not judge_output:
-        return "Hidden test case evaluation failed"
+    """Only explicitly public examples can be quoted; legacy rows are private."""
     try:
         tests = json.loads(judge_output) if isinstance(judge_output, str) else judge_output
         if isinstance(tests, list):
-            for t in tests:
-                if not t.get("passed"):
-                    stdin = str(t.get("stdin", ""))[:60]
-                    expected = str(t.get("expected", ""))[:60]
-                    actual = str(t.get("actual", ""))[:60]
-                    return f"Input '{stdin}' -> Expected '{expected}', Got '{actual}'"
-    except Exception:
+            for test in tests:
+                if isinstance(test, dict) and not test.get("passed") and test.get("is_sample") is True:
+                    return (f"Public example input {str(test.get('stdin', ''))[:100]!r}: "
+                            f"expected {str(test.get('expected', ''))[:100]!r}, "
+                            f"your output {str(test.get('actual', ''))[:100]!r}")
+    except (TypeError, ValueError):
         pass
-    return "Test case output mismatch"
+    return "A hidden test did not pass; its input and expected output are private."
 
 
-# Most specific first: a "stack using arrays" or "infix expression" program is a
-# stack problem, not an array or string one. Whole-word matches only, so "dp"
-# doesn't fire on "dpi" and "sort" doesn't fire on "resort".
 _TOPIC_KEYWORDS = [
     ("linked_list", ["linked list", "node", "nodes", "next pointer", "doubly linked"]),
     ("stack_queue", ["stack", "stacks", "queue", "queues", "push", "pop", "enqueue", "dequeue", "parentheses",
                      "infix", "postfix", "prefix expression", "fifo", "lifo"]),
-    ("matrix", ["matrix", "matrices", "2d array", "grid", "rows", "columns", "transpose"]),
+    ("matrix", ["matrix", "matrices", "2d array", "grid", "transpose"]),
     ("recursion", ["recursion", "recursive", "backtrack", "backtracking", "tower of hanoi", "permutation",
                    "permutations", "combination", "combinations"]),
     ("dp", ["dynamic programming", "dp", "fibonacci", "knapsack", "subsequence", "memoization"]),
-    ("sorting_searching", ["binary search", "search", "searching", "sort", "sorted", "sorting", "bubble sort",
-                           "quick sort", "merge sort"]),
-    ("string", ["palindrome", "anagram", "substring", "string", "strings", "character", "characters", "vowel",
-                "vowels"]),
+    ("sorting_searching", ["binary search", "search", "searching", "sort", "sorted", "sorting"]),
+    ("string", ["palindrome", "anagram", "substring", "string", "strings", "character", "characters", "vowel", "vowels"]),
     ("pointers", ["pointer", "pointers", "malloc", "calloc", "dynamic memory", "dereference"]),
     ("structures", ["structure", "structures", "struct", "union"]),
     ("math_number", ["prime", "gcd", "lcm", "modulo", "factorial", "digit", "digits", "binary", "hexadecimal"]),
@@ -298,256 +335,35 @@ _TOPIC_KEYWORDS = [
 
 
 def _detect_question_topic(question):
-    """Detects problem domain / data structure topic from question context."""
-    text = f"{question.title} {question.description} {question.module.name if question.module else ''}".lower()
+    # A broad module name must not turn every exercise into that module's
+    # hardest topic (e.g. transpose into matrix multiplication).
+    text = f"{question.title} {question.description}".lower()
     for topic, keywords in _TOPIC_KEYWORDS:
-        if any(re.search(rf"\b{re.escape(k)}\b", text) for k in keywords):
+        if any(re.search(rf"\b{re.escape(word)}\b", text) for word in keywords):
             return topic
     return "general_array_loop"
 
+
 def _generate_diagnostic_hint(submission, hint_number):
-    """Legacy wrapper for submission-based diagnostic generation."""
-    return _generate_diagnostic_hint_for_question(
-        submission.question if submission else None,
-        hint_number,
-        submission=submission
-    )
+    return _generate_diagnostic_hint_for_question((submission.subquestion or submission.question) if submission else None,
+                                                  hint_number, submission)
 
 
 def _generate_diagnostic_hint_for_question(question, hint_number, submission=None):
-    """
-    Topic-aware, question-grounded theory engine for when LLM is unavailable or offline.
-    Directly references the question title and domain theory with ZERO CODE.
-    """
+    """Legacy callers get the same practical, grounded fallback as the UI."""
     if not question:
-        return (
-            "🧠 Theoretical Foundations: Understand the fundamental problem constraints, definitions, and invariant properties.\n"
-            "🎯 Conceptual Boundary Principles: Analyze edge cases including empty domains, identity elements, and single inputs."
-        )
-
-    topic = _detect_question_topic(question)
-    title = question.title
-    status = submission.status if submission else None
-    error_output = (submission.error_output or "").lower() if submission else ""
-    failed_test = (
-        _extract_failed_test_info(getattr(submission, "judge_output", None))
-        if submission and status == Submission.Status.WRONG_ANSWER
-        else None
-    )
-
-    # 1. Compilation Errors (Grammar, Lexical Scope, and Type Theory)
-    if status == Submission.Status.COMPILE_ERROR and submission:
-        if "expected ';'" in error_output or "expected statement before" in error_output:
-            return (
-                f"🧠 Formal Grammar & Parsing Theory ({title}): Programming languages are governed by formal context-free grammars. The compiler parser requires syntactic statements to strictly adhere to language production rules with proper statement delimiters.\n"
-                f"🎯 Conceptual Correction: Review the grammatical structure of your theoretical statements. Ensure each conceptual statement is terminated completely before initiating the next."
-            )
-        if "undeclared" in error_output or "undefined" in error_output:
-            return (
-                f"🧠 Lexical Scope & Identifier Binding ({title}): Identifiers must be formally bound to an active lexical scope before they can be referenced in computational expressions. Unbound references indicate an out-of-scope symbol.\n"
-                f"🎯 Conceptual Correction: Verify that the theoretical entity is declared within the active block scope or parameter environment before evaluating it."
-            )
-        if "too few arguments" in error_output or "too many arguments" in error_output:
-            return (
-                f"🧠 Type Theory & Function Signatures ({title}): Function calls require exact structural conformance with the declared formal parameter signature, matching arity and domain types.\n"
-                f"🎯 Conceptual Correction: Verify that the arity (number of arguments) and expected conceptual domain types match the theoretical signature."
-            )
-        return (
-            f"🧠 Formal Grammar Parsing ({title}): The parser encountered an unparsed token violating language grammar productions.\n"
-            f"🎯 Conceptual Correction: Focus exclusively on the very first syntactic production error to resolve cascading compiler diagnostics."
-        )
-
-    # 2. Time Limit Exceeded (Computational Complexity & Asymptotic Growth)
-    if status == Submission.Status.TLE:
-        if hint_number == 1:
-            return (
-                f"🧠 Computational Complexity & Asymptotic Growth ({title}): The problem constraints require an algorithm with lower asymptotic time complexity. High-order polynomial or exponential growth fails when input scales.\n"
-                f"🎯 Conceptual Boundary Principles: Verify that iterative and state processes strictly advance toward termination on every state transition."
-            )
-        elif hint_number == 2:
-            return (
-                f"⚙️ Algorithmic Paradigm & Complexity Reduction ({title}): A quadratic process can often be reduced to linear or linearithmic time by utilizing spatial indexing, divide-and-conquer partitioning, or frequency tables.\n"
-                f"🛠️ Conceptual Logic Flow: Eliminate redundant inner scans by precomputing intermediate properties or maintaining monotonic properties across elements."
-            )
-        else:
-            return (
-                f"🔍 Redundant Subproblems & Memoization Theory ({title}): Repeating identical subproblem evaluations creates combinatorial explosion in execution time.\n"
-                f"⚠️ Conceptual Pitfalls: Recognize overlapping subproblems and apply state caching or iterative bottom-up tabulation to evaluate each unique subproblem at most once."
-            )
-
-    # 3. Runtime Errors (Memory Isolation & Arithmetic Singularities)
-    if status == Submission.Status.RUNTIME_ERROR:
-        if "segmentation fault" in error_output or "sigsegv" in error_output or "core dumped" in error_output:
-            return (
-                f"🧠 Memory Addressing & Virtual Memory Architecture ({title}): Accessing memory locations outside the allocated virtual address space violates memory isolation invariants, triggering system segmentation faults.\n"
-                f"🎯 Conceptual Boundary Principles: Ensure index evaluations remain strictly within the half-open interval from zero up to the cardinal size of the collection."
-            )
-        if "floating point exception" in error_output or "division by zero" in error_output:
-            return (
-                f"🧠 Arithmetic Safety Theory ({title}): In arithmetic theory, division by zero is undefined and represents an arithmetic singularity that triggers an instantaneous hardware exception.\n"
-                f"🎯 Conceptual Boundary Principles: Guarantee that the divisor operand strictly excludes zero under all possible input permutations before performing modular or division operations."
-            )
-
-    # 4. Logical Errors (Theory-Grounded by Question Topic & Title)
-    topic_guides = {
-        "matrix": {
-            1: (
-                f"🧠 Discrete Coordinate Mapping & Grid Geometry ({title}): A matrix is a two-dimensional collection of elements indexed by discrete spatial coordinates (row, column). In geometric transformations such as transposition, each coordinate (r, c) reflects across the principal identity diagonal to (c, r).\n"
-                f"🎯 Conceptual Boundary Principles: Treat row and column cardinalities independently; algorithms must remain correct for rectangular grids where the number of rows differs from the number of columns."
-            ),
-            2: (
-                f"⚙️ Linear Transformation & Vector Inner Products ({title}): Matrix multiplication is theoretically defined as the linear combination of vector dot products, where each target coordinate (r, c) is the inner product of row vector r from the first matrix and column vector c from the second matrix.\n"
-                f"🛠️ Conceptual Logic Flow: Establish three coordinate dimensions: the outer row sweep, the outer column sweep, and the contracting inner dimension that reduces intermediate products into a single scalar."
-            ),
-            3: (
-                f"🔍 Coordinate Invariants & Accumulator Identity ({title}): When calculating cell-by-cell reductions, the scalar accumulator must reset to the additive algebraic identity (zero) prior to evaluating each new coordinate pair.\n"
-                f"⚠️ Conceptual Pitfalls: Verify that dimensional limits prevent coordinate overflow beyond the boundary edges of the grid, especially on ragged or asymmetric dimensions."
-            ),
-        },
-        "string": {
-            1: (
-                f"🧠 Sequence Theory & Reflectional Symmetry ({title}): A string is an ordered finite sequence of discrete symbols over an alphabet. Properties like palindromes represent reflectional symmetry about a central axis, where the symbol at offset k from the origin must match the symbol at offset k from the terminus.\n"
-                f"🎯 Conceptual Boundary Principles: Empty sequences and single-symbol sequences are trivially symmetric. For odd-length sequences, the central median symbol serves as an invariant symmetry anchor."
-            ),
-            2: (
-                f"⚙️ Two-Way Convergence & Frequency Distribution Theory ({title}): Symmetrical properties can be verified in linear time through two-way convergence from opposite terminal boundaries toward the center. For anagrams, the character frequency histograms over the alphabet domain must be identical.\n"
-                f"🛠️ Conceptual Logic Flow: Check boundary equivalence symmetrically, advancing inward markers while preserving the invariant that all outer symbol pairs have matched."
-            ),
-            3: (
-                f"🔍 Sequence Delimiters & Equivalence Relations ({title}): Differences in letter case, non-printable control symbols, or whitespace alter sequence length and equivalence.\n"
-                f"⚠️ Conceptual Pitfalls: Ensure that sequence evaluations distinguish between semantic content symbols and terminal delimiters, and apply canonical normalization if case-insensitivity is theoretically required."
-            ),
-        },
-        "recursion": {
-            1: (
-                f"🧠 Principle of Mathematical Induction ({title}): Recursion is computational induction: it relies on proving a base case for minimal inputs and establishing an inductive step where solving problem size K enables solving size K+1.\n"
-                f"🎯 Conceptual Boundary Principles: The base case serves as the fundamental axiom halting infinite regression. It must comprehensively cover all minimal domain boundaries such as zero, one, or empty states."
-            ),
-            2: (
-                f"⚙️ Recurrence Relations & Problem Decomposition ({title}): Express the problem mathematically as a recurrence relation that expresses the global solution as a combination of strictly smaller, identical subproblems.\n"
-                f"🛠️ Conceptual Logic Flow: Guarantee that every recursive branch strictly reduces the distance metric to the base condition, synthesizing sub-results during the unwind phase."
-            ),
-            3: (
-                f"🔍 Well-Founded Relations & Call Stack Invariants ({title}): Infinite recursion occurs when the reduction step fails along a well-founded ordering, allowing cyclic or non-decreasing arguments.\n"
-                f"⚠️ Conceptual Pitfalls: Verify that unexpected edge cases or negative values cannot bypass the base case condition, avoiding unbounded call-stack growth."
-            ),
-        },
-        "dp": {
-            1: (
-                f"🧠 Bellman's Principle of Optimality ({title}): Dynamic Programming applies when a problem satisfies optimal substructure: an optimal global solution incorporates optimal solutions to its constituent subproblems.\n"
-                f"🎯 Conceptual Boundary Principles: Identify the overlapping subproblem space and establish the initial boundary states representing the base values of the recurrence."
-            ),
-            2: (
-                f"⚙️ State Space Representation & Transition Theory ({title}): Formalize each subproblem as a discrete state that encapsulates all historical choices needed to evaluate future decisions.\n"
-                f"🛠️ Conceptual Logic Flow: Establish the recurrence transition that computes larger states from prerequisite smaller states, following a topological evaluation order without redundant computation."
-            ),
-            3: (
-                f"🔍 State Dependency Graph & Numerical Invariants ({title}): Incorrect results in dynamic programming occur when state transitions are computed before their prerequisite subproblems are fully finalized.\n"
-                f"⚠️ Conceptual Pitfalls: Confirm that the order of subproblem evaluation strictly respects the topological dependency graph, and check for numerical overflow in additive state progressions."
-            ),
-        },
-        "sorting_searching": {
-            1: (
-                f"🧠 Monotonicity & Binary Partitioning Theory ({title}): Searching an ordered domain relies on monotonicity: a monotonic sequence guarantees that a comparison at the midpoint divides the search domain into two partitions, discarding half the search space.\n"
-                f"🎯 Conceptual Boundary Principles: If the sequence is monotonically non-decreasing, elements strictly less than the target cannot reside in the upper partition, halving the domain in logarithmic time."
-            ),
-            2: (
-                f"⚙️ Logarithmic Search Invariants & Divide-and-Conquer ({title}): Maintain the invariant that if the target exists in the sequence, it is strictly enclosed between the active lower and upper interval boundaries.\n"
-                f"🛠️ Conceptual Logic Flow: Continually contract the candidate interval toward the target or collapse to an empty domain, proving non-existence in logarithmic O(log N) steps."
-            ),
-            3: (
-                f"🔍 Interval Degeneracy & Convergence Criteria ({title}): Off-by-one errors in binary search occur when interval updates fail to strictly shrink the domain during single-element or two-element intervals.\n"
-                f"⚠️ Conceptual Pitfalls: Ensure that boundary adjustments strictly contract the interval at every comparison step to prevent infinite stagnation."
-            ),
-        },
-        "pointers": {
-            1: (
-                f"🧠 Indirection & Spatial Address Theory ({title}): Pointers represent memory address indirection, decoupling the identifier of a data entity from its physical storage location in memory space.\n"
-                f"🎯 Conceptual Boundary Principles: An address reference must be explicitly bound to valid, active storage before dereferencing its contents."
-            ),
-            2: (
-                f"⚙️ Dynamic Memory Lifecycle & Ownership Semantics ({title}): Dynamic allocation creates memory blocks whose lifetime is managed independently of call frame execution scope.\n"
-                f"🛠️ Conceptual Logic Flow: Track address ownership rigorously: allocate storage, verify allocation success, process data through indexed offsets, and release memory upon completion."
-            ),
-            3: (
-                f"🔍 Null Reference & Dangling Pointer Invariants ({title}): Memory safety requires the invariant that an address is non-null and currently points to allocated storage before dereferencing.\n"
-                f"⚠️ Conceptual Pitfalls: Avoid altering the base reference address during traversal, which prevents memory leaks and ensures safe reclamation."
-            ),
-        },
-        "linked_list": {
-            1: (
-                f"🧠 Pointer Chaining & Node Graph Theory ({title}): A linked list is a linear sequence of discrete heap-allocated nodes, where each node stores a value and an explicit pointer reference to its successor node.\n"
-                f"🎯 Conceptual Boundary Principles: Empty lists (null head) and single-element lists represent foundational boundary conditions that prevent null pointer exceptions."
-            ),
-            2: (
-                f"⚙️ Reference Manipulation & Invariant Preservation ({title}): Structural modifications (such as insertions, reversals, or deletions) require re-linking node pointers while maintaining connectivity to avoid orphaning successor sublists.\n"
-                f"🛠️ Conceptual Logic Flow: Maintain multi-pointer state tracking (such as previous, current, and next references) to update directed edges without losing list continuity."
-            ),
-            3: (
-                f"🔍 Link Integrity & Null Termination Invariants ({title}): A finite linear list must terminate with a null successor pointer. Failing to preserve next-node references before reassigning links creates disconnected sub-graphs or memory leaks.\n"
-                f"⚠️ Conceptual Pitfalls: Always buffer a reference to the next node before overwriting the link of the current node, and verify that operations on head nodes update the list anchor."
-            ),
-        },
-        "math_number": {
-            1: (
-                f"🧠 Number Theory & Fundamental Theorem of Arithmetic ({title}): Every integer greater than one is either prime or can be uniquely factored into primes. Properties like divisibility, parity, and digit decomposition follow formal modular congruence rules.\n"
-                f"🎯 Conceptual Boundary Principles: Analyze theoretical domain edge cases including zero, negative values, unit elements (one), and prime versus composite definitions."
-            ),
-            2: (
-                f"⚙️ Divisor Symmetry & Positional Radix Decomposition ({title}): Factors of an integer exist in symmetric pairs centered around its square root, allowing exhaustive factor analysis within square root bounds. In positional number systems, radix division and modulo isolate individual digit magnitudes.\n"
-                f"🛠️ Conceptual Logic Flow: Isolate digits systematically through modular residue and integer quotient reduction, or evaluate factor pairs symmetrically up to the square root threshold."
-            ),
-            3: (
-                f"🔍 Discrete Domain Limits & Integer Precision Theory ({title}): Multiplicative operations on integers can exceed finite binary representation ranges, causing silent integer overflow.\n"
-                f"⚠️ Conceptual Pitfalls: Account for negative signs in modular arithmetic and verify that accumulators can accommodate intermediate magnitude growth."
-            ),
-        },
-        "structures": {
-            1: (
-                f"🧠 Composite Type Abstraction & Domain Encapsulation ({title}): Composite types group heterogeneous data attributes into a cohesive abstract entity, maintaining logical encapsulation and data integrity.\n"
-                f"🎯 Conceptual Boundary Principles: Each composite instance maintains independent state across its member fields, preserving separation of concerns."
-            ),
-            2: (
-                f"⚙️ Value Semantics versus Reference Semantics ({title}): Passing composite entities by reference allows shared state access without copying overhead, while value semantics guarantee isolation through deep copies.\n"
-                f"🛠️ Conceptual Logic Flow: Use reference access for efficiency and shared state modifications, or value access when caller immutability is required."
-            ),
-            3: (
-                f"🔍 Member Initialization & Memory Coherence ({title}): Accessing uninitialized composite attributes reads undefined memory state, contaminating subsequent calculations.\n"
-                f"⚠️ Conceptual Pitfalls: Guarantee that all member attributes are explicitly initialized to consistent default states prior to evaluating domain operations."
-            ),
-        },
-        "stack_queue": {
-            1: (
-                f"🧠 Abstract Data Type Disciplines (LIFO vs. FIFO) ({title}): A stack enforces Last-In-First-Out semantics suitable for reversible state tracking and nested parenthesis balancing, whereas a queue enforces First-In-First-Out ordering for fair chronological scheduling.\n"
-                f"🎯 Conceptual Boundary Principles: Empty collections cannot be popped; operational invariants require confirming non-emptiness before attempting element extraction."
-            ),
-            2: (
-                f"⚙️ Structural Invariants & Nested Hierarchies ({title}): In balanced syntax matching, the most recent unmatched opening delimiter must correspond directly to the next incoming closing delimiter.\n"
-                f"🛠️ Conceptual Logic Flow: Push contextual states when entering a nested scope, and pop to verify symmetric closure, maintaining structural balance throughout."
-            ),
-            3: (
-                f"🔍 Termination Balance & Underflow Invariants ({title}): Complete theoretical balance requires two invariant conditions: zero underflows during processing, and an empty collection upon reaching sequence termination.\n"
-                f"⚠️ Conceptual Pitfalls: Ensure handling covers sequences with unmatched opening symbols left at termination, as well as sequences that begin with premature closing symbols."
-            ),
-        },
-        "general_array_loop": {
-            1: (
-                f"🧠 Sequence Invariants & Iterative Proof Theory ({title}): Correctness in iterative algorithms relies on loop invariants: theoretical assertions that hold true before iteration begins, remain true across each step, and prove overall problem correctness upon termination.\n"
-                f"🎯 Conceptual Boundary Principles: Clearly define the problem domain boundaries, accounting for empty sequences, single-element inputs, and exact start and end coordinates."
-            ),
-            2: (
-                f"⚙️ State Accumulation & Invariant Maintenance ({title}): In cumulative algorithms, an accumulator holds the true aggregated value for the prefix of elements examined so far, starting from the algebraic identity element.\n"
-                f"🛠️ Conceptual Logic Flow: Process elements systematically in sequential order, updating state strictly once per element without omission or duplicate processing."
-            ),
-            3: (
-                f"🔍 Fencepost Invariants & Boundary Verification ({title}): Computational discrepancies often arise from fencepost errors: processing one element too few or one element beyond the valid domain.\n"
-                f"⚠️ Conceptual Pitfalls: Verify that accumulator states initialize to the true algebraic identity and that termination criteria cover the entire valid domain exactly once."
-            ),
-        },
-    }
-
-    topic_dict = topic_guides.get(topic, topic_guides["general_array_loop"])
-    hint = topic_dict.get(hint_number, topic_dict[1])
-    if failed_test and "Hidden test case" not in failed_test and "mismatch" not in failed_test:
-        hint += f"\n🧪 Your first failing test: {failed_test}. Trace your logic against this exact input by hand before changing code."
-    return hint
+        return "Restate the required result and trace a public example before changing your solution."
+    language = resolve_language(question, submission.language_id if submission else None)
+    text = llm_hints.fallback_hints(question, language)[max(0, min(2, hint_number - 1))]
+    if submission:
+        diagnostics = {
+            Submission.Status.COMPILE_ERROR: "Start with the first compiler error; later messages may be consequences of it.",
+            Submission.Status.RUNTIME_ERROR: "Check the failing operation for invalid indices, missing values or division by zero.",
+            Submission.Status.TLE: "Check that execution makes progress and avoid repeating the same work for each input item.",
+            Submission.Status.INTERNAL_ERROR: "Evaluation was unavailable; this does not establish that your solution is wrong.",
+        }
+        if submission.status == Submission.Status.WRONG_ANSWER:
+            text += " " + _extract_failed_test_info(submission.judge_output)
+        elif submission.status in diagnostics:
+            text += " " + diagnostics[submission.status]
+    return text

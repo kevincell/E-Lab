@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Lab Exams{% endblock %}
+{% block content %}
+<section class="toolbar">
+  <div>
+    <h1>Lab Exams</h1>
+    <p class="muted">Set up timed coding lab exams using randomized lab-manual questions. Start an exam anytime on the scheduled day; students get a fixed time limit.</p>
+  </div>
+  <div class="actions">
+    <a class="primary as-link" href="{% url 'faculty_lab_exam_new' %}">New Lab Exam</a>
+    <a class="secondary as-link" href="{% url 'dashboard' %}">Dashboard</a>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="table-wrap">
+    <table class="progress-table">
+      <thead>
+        <tr>
+          <th>Title</th>
+          <th>Course / Module</th>
+          <th>Date</th>
+          <th>Duration</th>
+          <th>Questions</th>
+          <th>Pool</th>
+          <th>Status</th>
+          <th>Attempts</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for exam in exams %}
+        <tr>
+          <td><strong>{{ exam.title }}</strong></td>
+          <td>{{ exam.course.name }}{% if exam.module %}<br><span class="muted">{{ exam.module.name }}</span>{% endif %}</td>
+          <td>{{ exam.exam_date }}</td>
+          <td>{{ exam.duration_minutes }} min</td>
+          <td>{{ exam.question_count }}</td>
+          <td>{{ exam.pool_available }}</td>
+          <td>
+            {% if exam.is_running %}<span style="color:#10b981;">Running</span>
+            {% elif exam.status == 'ended' %}<span style="color:#94a3b8;">Ended</span>
+            {% elif exam.status == 'scheduled' %}<span style="color:#f59e0b;">Scheduled</span>
+            {% else %}<span class="muted">{{ exam.get_status_display }}</span>{% endif %}
+          </td>
+          <td>{{ exam.attempt_count }}</td>
+          <td>
+            <a href="{% url 'faculty_lab_exam_detail' exam.id %}">View</a>
+            <a href="{% url 'faculty_lab_exam_edit' exam.id %}" style="margin-left:8px;">Edit</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="muted">No lab exams yet. Create one to get started.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

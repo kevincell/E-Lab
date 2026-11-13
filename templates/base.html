@@ -7,6 +7,7 @@
   <title>{% block title %}{{ SITE_NAME }}{% endblock %}</title>
   <link rel="icon" type="image/png" href="{% static 'img/Logologo.png' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}?v=14.1">
+  <script src="{% static 'js/workflow.js' %}?v=1"></script>
   <script>
     (function() {
       const savedTheme = localStorage.getItem('theme') || 'light';
@@ -41,6 +42,7 @@
             <span class="notif-badge">{{ unread_notification_count }}</span>
           {% endif %}
         </a>
+        <a href="{% url 'student_lab_exam_list' %}">Lab Exams</a>
         <a href="{% url 'leaderboard' %}">Leaderboard</a>
         {% endblock %}
         <a href="{% url 'profile' %}" class="user-profile-badge" title="View Profile">
@@ -129,4 +131,3 @@
   {% include 'components/faculty_agent_widget.html' %}
 </body>
 </html>
-

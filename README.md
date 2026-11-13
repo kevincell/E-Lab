@@ -6,21 +6,21 @@
 
 ## 🚀 Key Features
 
-- ✅ **Interactive Code Editor** — Monaco / VS Code editor with syntax highlighting for C, C++, Java, and Python
+- ✅ **Interactive Code Editor** — Monaco / VS Code editor with syntax highlighting for C, C++, Java, Python and SQL
 - ✅ **Automated Evaluation** — Instant feedback via isolated Docker sandbox containers with sub-second execution
-- ✅ **Multi-Language Support** — C (GCC C11), C++ (G++ C++17), Java (OpenJDK 17), Python (CPython 3)
+- ✅ **Multi-Language Support** — C (GCC C11), C++ (G++ C++17), Java (OpenJDK 17), Python (CPython 3), SQLite (DBMS)
 - ✅ **Adaptive Question Bank** — Tiered questions (Easy/Medium/Hard) with mandatory problem guarantees; DBMS modules use a single question list
 - ✅ **Progress Tracking** — Real-time dashboards showing module completion, scores, and class rankings
 - ✅ **Skill Certification** — Student → faculty → HoD approval flow; approved students get a PDF certificate with a QR code to a public verification page
 - ✅ **Faculty & HOD Portals** — Create modules/questions, edit questions and their test cases, review submissions, manage certificate approvals
 - ✅ **Quizzes & Assignments** — Timed quizzes and take-home open-ended assignments
 - ✅ **LeetCode Integration** — Bulk import 1,500+ public problems with test cases from local dataset
-- ✅ **RAG Question Generator** — Faculty generate sandbox-validated questions from the DSA notes or their own uploaded material with a local CPU-only LLM; questions are saved for review before going live
+- ✅ **RAG Question Generator** — Faculty generate questions grounded in the DSA notes or their own uploaded material with a local CPU-only LLM; execution, grounding, starter and difficulty checks are shown honestly, and questions are saved inactive for review before going live
 - ✅ **Semester Auto-Advance** — Students automatically advance semesters on Jan 1 and Jul 1 via Celery beat
 - ✅ **Course Access Control** — Courses unlock based on student semester (C→sem 1, Python/Java/Placement→sem 3, C++/Advanced Placement→sem 5)
 - ✅ **Proctoring** — Tab-switch and fullscreen-exit detection stored server-side, in-editor copy/paste allowed, and a focus mode with a Read Problem panel that never triggers violations
-- ✅ **AI Tutor Hints** — Three progressive, language-aware hints per question from a local CPU-only LLM, checked for code/answer leaks (100% offline, no external API keys)
-- ✅ **Seamless In-Page Auto-Reveal** — Hints automatically reveal with a glowing Cyber Violet & Cyan animation immediately upon test evaluation without page refreshes
+- ✅ **AI Tutor Hints** — Three progressive, language- and task-aware hints per question or DBMS part from a local CPU-only LLM, checked for code/answer leaks (100% offline, no external API keys)
+- ✅ **Seamless In-Page Auto-Reveal** — Hints reveal with a Cyber Violet & Cyan animation after evaluation without losing the student's editor draft
 - ✅ **Redis-backed Cache** — High-performance caching and session management for 400+ concurrent users
 
 ---
@@ -224,14 +224,21 @@ docker compose exec app python scripts/seed_leetcode_cpp.py
 docker compose exec app python scripts/reseed_python.py
 docker compose exec app python scripts/seed_leetcode_python.py
 
-# Import second-year placement questions
-docker compose exec app python manage.py seed_placement_training
+# Refresh the bundled training banks. Every command validates the complete JSON
+# before writing, rolls the whole refresh back on any error, and preserves
+# submissions, assignments, unlocks, authorship, inactive flags and unmatched
+# faculty questions. Re-running is idempotent.
+docker compose exec app python manage.py seed_placement_training       # 11 modules, 109 questions
+docker compose exec app python manage.py seed_advanced_placement_training  # 10 modules, 80 questions
+docker compose exec app python manage.py seed_third_year_training      # 6 modules, 30 questions
+docker compose exec app python manage.py seed_dbms_course              # 3 modules, 36 SQL questions
 
-# Import third-year advanced placement questions
-docker compose exec app python manage.py seed_advanced_placement_training
+# Preview a refresh without writing, or use an alternate canonical bank file.
+docker compose exec app python manage.py seed_placement_training --dry-run
+docker compose exec app python manage.py seed_dbms_course --json-path /path/to/dbms_questions.json
 
-# Create the DBMS (SQL) course: 3 modules × 5 questions (replaces its modules if it exists)
-docker compose exec app python scripts/create_dbms_course.py
+# Pre-generate hints for every active DBMS part as well as the main questions.
+docker compose exec worker python manage.py pregenerate_hints --module-id <id>
 ```
 
 ### Certificates
@@ -329,10 +336,16 @@ polls and shows progress.
 4. **Validation** — a candidate is discarded unless: the JSON matches the schema; every citation is a retrieved
    chunk and the statement shares vocabulary with it; the code is in the requested language and the starter code
    doesn't contain the solution; **the reference solution, run in the Docker sandbox, prints every expected
-   output** and the starter code compiles; and it isn't a near-duplicate (embedding similarity ≥ 0.92, or a matching
-   title if embeddings are unavailable) of an existing question in the same course. One retry with the failure fed back is allowed. A heuristic flags suspicious difficulty labels.
-5. **Review** — accepted questions are saved **inactive** in the module they were generated for. Faculty review,
-   edit (including test cases) and activate them from the question bank.
+   output** and the starter code runs on every test without passing the complete suite; and it isn't a
+   near-duplicate (embedding similarity ≥ 0.92, or a matching title if embeddings are unavailable) of an existing
+   question in the same course. One retry with the failure fed back is allowed. A heuristic flags suspicious
+   difficulty labels. A reference/test disagreement is never silently repaired: the candidate is rejected.
+5. **Review** — accepted questions are saved **inactive** in the module they were generated for. The drawer reports
+   the actual execution, starter, grounding, language, difficulty and hidden-output checks; it never claims that a
+   candidate is unconditionally correct or that a starter compiles without evidence. Saved checkpoints remain
+   available even when the job later fails. Faculty review, edit (including test cases) and activate questions from
+   the question bank. The drawer polls the exact job ID, can be paused/resumed, and never repeats a write request
+   after an uncertain response.
 
 ```bash
 # CLI equivalents (also save inactive)
@@ -363,16 +376,20 @@ Results of the evaluation are in `core/evals/README.md`.
 
 ## 💡 AI Tutor Hints (3 progressive hints, no answers)
 
-- **One local LLM call per (question, language)** returns exactly three hints as JSON: level 1 helps the student
-  understand the problem, level 2 asks a question pointing at the key property, level 3 names the most common
-  pitfall *in the student's language* (e.g. `int` overflow in Java, `input()` returning a string in Python).
+- **One local LLM call per selected task and language** returns exactly three hints as JSON: level 1 makes a
+  concrete observation about this task, level 2 names one useful approach and why it fits, and level 3 adds a
+  distinct implementation or boundary check *in the student's language* (e.g. `int` overflow in Java, `input()`
+  returning a string in Python). DBMS SELECT, INSERT and UPDATE parts have separate prompts, fallbacks and durable
+  caches; the three unlocks remain shared per student and main question.
 - **Leak guard**: hints with code, backticks, function signatures, assignments, step lists, “the answer is”,
   a hidden test's expected output, a named technique (stack, hash map, DP, DFS, sliding window, …) or a construct
   from another language are rejected; the model gets one retry, then a deterministic language-aware fallback is used.
   Describing the method in plain words can't be caught by rules — see `core/evals/README.md` for measured results.
-- **Cached** per (question, language, difficulty, code-hash) in Redis and the `GeneratedHintSet` table (editable in
-  Django admin so faculty can review). The web request never waits for the model: on a cache miss the student gets
-  the fallback immediately and the hint upgrades when the LLM set is ready (the UI announces it).
+- **Cached** per (main question, selected part, language, difficulty, task fingerprint, code-hash) in Redis and the
+  `GeneratedHintSet` table (editable in Django admin so faculty can review). The web request never waits for the
+  model: on a cache miss the student gets the fallback immediately and the hint upgrades when the LLM set is ready
+  (the UI announces it). Editing or deactivating a part invalidates only that part's cache; a stale worker cannot
+  overwrite newer content or another part's tiers.
 - **Limits**: 3 hints per question; 10 unlocks per student per minute; 90 s model timeout; 5-minute back-off after a
   failure. Prompts and responses are logged to the `core.hints.llm` logger without student code.
 - **Hints never reduce points.**
@@ -464,8 +481,22 @@ docker compose down
 # Stop and remove volumes (WARNING: deletes all data)
 docker compose down -v
 
-# Run test suite
+# Run the full regression suite (banks, lifecycle, hints, RAG, workflow, frontend)
 docker compose exec app python manage.py test
+
+# Focused checks used during development (SQLite, offline cache/broker, no LLM needed)
+USE_SQLITE=true SECRET_KEY=elab-local-tests \
+CELERY_BROKER_URL=memory:// CELERY_RESULT_BACKEND=cache+memory:// \
+OLLAMA_URL=http://127.0.0.1:9/api/chat HINT_LLM_TIMEOUT=1 QUESTION_GEN_TIMEOUT=1 \
+python manage.py test core.test_question_banks core.test_lifecycle core.test_workflows \
+core.test_hardening core.test_llm_hints core.test_rag core.test_frontend core.tests
+
+# Validate all canonical banks and their generated/reference outputs before a refresh
+python scripts/gen/validate_banks.py
+
+# Check migrations and static assets
+python manage.py makemigrations --check --dry-run
+python manage.py collectstatic --noinput
 
 # Backup database
 docker compose exec elab-db pg_dump -U elab elab_db > backup_$(date +%Y%m%d).sql
@@ -554,6 +585,22 @@ hint sets ~23 s, embeddings for the whole corpus ~100 s, question generation sev
   docker compose exec ollama ollama list
   ```
 - **Fallback verification**: If Ollama is downloading, cold, or stopped, PRAXIS automatically falls back to the deterministic diagnostic engine. No student submissions fail or hang.
+
+---
+
+## 🧪 Validation Coverage and Limits
+
+The regression suite covers bank refresh idempotence, rollback and preservation of student work; selected-part
+execution and authorization; exact submission-ID polling with pause/resume; hint unlocks, part isolation and stale
+worker rejection; generation job ownership, checkpoints and privacy; rendered templates; and Chromium smoke tests
+for per-language drafts, the fixed SQL language on a DBMS part page, submission polling and the faculty drawer.
+`core/test_frontend.py` prefers Playwright's managed browser, falls back to a system Chromium/Chrome, and skips its
+browser tests automatically when neither is available.
+
+The canonical bank validator checks the generated fixtures and reference solvers, not only internal consistency.
+The tests do not prove that the live Ollama model, Docker sandbox or production PostgreSQL/Redis configuration is
+reachable. Before enabling a bank, run the refresh with `--dry-run`, review the job's actual validation report, then
+activate questions individually from the faculty question bank.
 
 ---
 

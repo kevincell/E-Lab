@@ -105,7 +105,15 @@ Faculty AI Agent Floating Widget - E-Lab RAG Question Generator
           <span id="agent-status-msg">Retrieving reference questions from RAG question bank...</span>
           <div class="agent-progress-bar"><div class="agent-progress-fill"></div></div>
         </div>
+        <button type="button" class="agent-secondary-btn" id="agent-cancel-btn" hidden>Stop checking</button>
       </div>
+
+      <div id="agent-job-state" class="result-references" role="status" aria-live="polite" hidden></div>
+      <div id="agent-error-state" class="agent-banner error" role="alert" hidden></div>
+      <!-- These stay outside the result card: a failed job can still have
+           rejected candidates and validated checkpoints worth reviewing. -->
+      <div class="result-references" id="res-rejected" hidden></div>
+      <div class="result-references" id="generation-checkpoint-list" hidden></div>
 
       <!-- Generated Question Result Card -->
       <div id="agent-result-card" class="agent-result hidden">
@@ -124,7 +132,6 @@ Faculty AI Agent Floating Widget - E-Lab RAG Question Generator
           <span>📚 Sources:</span> <span id="res-refs-list">—</span>
         </div>
         <div class="result-references" id="res-validation"></div>
-        <div class="result-references" id="res-rejected" hidden></div>
 
         <div class="result-tabs">
           <button class="result-tab active" data-tab="tab-desc">Problem Statement</button>
@@ -155,6 +162,9 @@ Faculty AI Agent Floating Widget - E-Lab RAG Question Generator
       </div>
 
       <!-- Success Notification Banner -->
+      <div id="agent-job-resume" class="result-references" hidden>
+        <button type="button" class="agent-secondary-btn" id="agent-resume-btn">Resume checking this job</button>
+      </div>
       <div id="agent-success-banner" class="agent-banner success hidden">
         <div class="banner-icon">✅</div>
         <div class="banner-text">
@@ -203,6 +213,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!isHidden) {
       loadTopicsAndModules();
+      const savedJobId = workflow.readId(sessionJobKey);
+      if (savedJobId && !jobPoll) pollJob(savedJobId);
     }
   });
 
@@ -282,31 +294,60 @@ document.addEventListener('DOMContentLoaded', () => {
       topicInput.placeholder = 'Defaults to the module name';
     }
   }
-  moduleSelect.addEventListener('change', syncModule);
+  moduleSelect.addEventListener('change', () => {
+    sessionJobKey = `elab:faculty-job:${moduleSelect.value || 'module'}`;
+    syncModule();
+  });
   const countSelect = document.getElementById('agent-count-select');
   const sourceSelect = document.getElementById('agent-source-select');
   const uploadInput = document.getElementById('agent-upload-input');
   const uploadStatus = document.getElementById('agent-upload-status');
   const navBox = document.getElementById('res-nav');
   const navLabel = document.getElementById('res-nav-label');
+  const jobState = document.getElementById('agent-job-state');
+  const jobError = document.getElementById('agent-error-state');
+  const jobResume = document.getElementById('agent-job-resume');
+  const cancelBtn = document.getElementById('agent-cancel-btn');
+  const workflow = window.ELabWorkflow;
   let currentJob = null;
   let currentIndex = 0;
-  let pollTimer = null;
+  let jobPoll = null;
+  let sessionJobKey = `elab:faculty-job:${moduleSelect.value || 'module'}`;
 
   function stopLoading() {
     loadingState.classList.add('hidden');
+    cancelBtn.hidden = true;
     genBtn.disabled = false;
-    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   }
 
   function showError(message) {
     stopLoading();
-    const rej = document.getElementById('res-rejected');
+    jobError.hidden = false;
+    jobError.textContent = message || 'The generation request could not be completed.';
+    jobState.hidden = true;
     resultCard.classList.add('hidden');
-    successBanner.classList.remove('hidden');
-    document.getElementById('banner-msg').textContent = message;
-    document.getElementById('banner-view-link').parentElement.hidden = true;
-    rej.hidden = true;
+    successBanner.classList.add('hidden');
+    document.getElementById('res-rejected').hidden = true;
+  }
+
+  function showJobState(job, message, canResume, isError) {
+    jobState.hidden = false;
+    jobState.textContent = `Job #${job.job_id}: ${job.status}. ${message || ''}`.trim();
+    jobResume.hidden = !canResume;
+    jobError.hidden = !isError;
+    jobError.textContent = isError ? (job.error || message || 'The generation job failed.') : '';
+    resultCard.classList.add('hidden');
+    addBtn.hidden = true;
+  }
+
+  function clearResults() {
+    resultCard.classList.add('hidden');
+    successBanner.classList.add('hidden');
+    jobError.hidden = true;
+    jobResume.hidden = true;
+    jobState.hidden = true;
+    document.getElementById('res-rejected').hidden = true;
+    document.getElementById('generation-checkpoint-list').hidden = true;
   }
 
   uploadInput.addEventListener('change', async () => {
@@ -318,11 +359,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const modOpt = moduleSelect.selectedOptions[0];
     fd.append('topic', topicInput.value.trim() || (modOpt && modOpt.dataset.name) || '');
     try {
-      const res = await fetch('/api/faculty-agent/upload/', {
-        method: 'POST', headers: { 'X-CSRFToken': getCookie('csrftoken') }, body: fd
+      const data = await workflow.requestJSON('/api/faculty-agent/upload/', {
+        method: 'POST', csrf: true, csrfRoot: modal, body: fd,
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Upload failed');
+      if (!data.success) throw new Error(data.error || 'Upload failed');
       const opt = document.createElement('option');
       opt.value = data.document_id;
       opt.textContent = data.title + ' (uploaded)';
@@ -343,67 +383,131 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    resultCard.classList.add('hidden');
-    successBanner.classList.add('hidden');
-    document.getElementById('banner-view-link').parentElement.hidden = false;
+    clearResults();
     loadingState.classList.remove('hidden');
+    cancelBtn.hidden = true;
     genBtn.disabled = true;
     statusMsg.textContent = 'Queued — generation runs on the server CPU and can take a few minutes per question.';
 
     try {
-      const res = await fetch('/api/faculty-agent/generate/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+      const data = await workflow.requestJSON('/api/faculty-agent/generate/', {
+        method: 'POST', csrf: true, csrfRoot: modal,
         body: JSON.stringify({
           module_id: moduleSelect.value, topic, difficulty: diffSelect.value, prompt: promptInput.value.trim(),
           count: countSelect.value,
           document_id: sourceSelect.value || null
-        })
+        }),
+        timeoutMs: 15000,
+        acceptStatuses: [429],
       });
-      const data = await res.json();
       if (!data.job_id) throw new Error(data.error || 'Could not start generation.');
-      if (!res.ok && res.status !== 429) throw new Error(data.error || 'Could not start generation.');
+      workflow.saveId(sessionJobKey, data.job_id);
       pollJob(data.job_id);
     } catch (err) {
-      showError(err.message || 'Error connecting to Faculty Agent service.');
+      if (err.name === 'AbortError') return;
+      showError(err.message || 'Error connecting to the Faculty Agent service.');
     }
   });
 
-  async function pollJob(jobId) {
-    try {
-      const res = await fetch(`/api/faculty-agent/jobs/${jobId}/`);
-      const job = await res.json();
-      if (job.status === 'queued' || job.status === 'running') {
-        statusMsg.textContent = job.progress || 'Waiting for the generation worker…';
-        pollTimer = setTimeout(() => pollJob(jobId), 4000);
-        return;
-      }
-      stopLoading();
-      currentJob = job;
-      currentIndex = 0;
-      if (job.status === 'failed') {
-        showError(job.error || 'Generation failed.');
-        return;
-      }
-      renderJob();
-    } catch (err) {
-      pollTimer = setTimeout(() => pollJob(jobId), 6000);
+  function pollJob(jobId) {
+    if (!Number.isSafeInteger(jobId) || jobId <= 0) {
+      showError('The generation service returned an invalid job ID.');
+      return;
     }
+    if (jobPoll) jobPoll.stop();
+    workflow.saveId(sessionJobKey, jobId);
+    clearResults();
+    loadingState.classList.remove('hidden');
+    cancelBtn.hidden = false;
+    genBtn.disabled = true;
+    jobPoll = workflow.poll({
+      request: signal => workflow.requestJSON(`/api/faculty-agent/jobs/${jobId}/`, { signal, timeoutMs: 10000 }),
+      isTerminal: job => workflow.jobTerminal(job, jobId),
+      intervalMs: 4000,
+      maxDurationMs: 3600000,
+      onUpdate: job => {
+        statusMsg.textContent = job.progress || (job.status === 'queued' ? 'Waiting for the generation worker…' : 'Generating and validating…');
+        jobState.hidden = false;
+        jobState.textContent = `Job #${job.job_id}: ${job.status}. This does not repeat the generation request.`;
+      },
+      onComplete: job => {
+        stopLoading();
+        currentJob = job;
+        currentIndex = 0;
+        if (job.status === 'failed') {
+          if (job.error) workflow.saveId(sessionJobKey, jobId);
+          else workflow.forgetId(sessionJobKey);
+          showJobState(job, 'Review the rejected candidates and validated checkpoints below.', !!job.error, true);
+          if (job.rejected && job.rejected.length) renderRejections(job);
+          if (job.checkpoints && job.checkpoints.length) renderCheckpoints(job);
+          return;
+        }
+        if (job.status === 'done') {
+          workflow.forgetId(sessionJobKey);
+          if (job.questions && job.questions.length) renderJob();
+          else {
+            showJobState(job, 'No question passed validation.', false, false);
+            renderRejections(job);
+            renderCheckpoints(job);
+          }
+          return;
+        }
+        showJobState(job, 'The job ended with an unexpected status. Resume to check the saved job.', true, false);
+      },
+      onRetry: () => {
+        statusMsg.textContent = 'Connection interrupted. Retrying the existing job status; your request is not being queued again.';
+      },
+      onStop: state => {
+        stopLoading();
+        const job = state.lastData;
+        if (job && (job.status === 'queued' || job.status === 'running')) {
+          showJobState(job, state.error ? state.error.message + ' Automatic checking is paused.' : 'Automatic checking is paused.', true);
+        } else {
+          showJobState(job || { job_id: jobId }, state.error ? state.error.message + ' Resume to check this saved job.' : 'Automatic checking is paused.', true);
+        }
+      },
+    });
+  }
+
+  function renderRejections(job) {
+    const box = document.getElementById('res-rejected');
+    box.hidden = !(job.rejected || []).length;
+    box.textContent = (job.rejected || []).map(r => `${r.stage || 'validation'} — ${r.detail || 'rejected'}`).join(' · ');
+  }
+
+  function renderCheckpoints(job) {
+    const box = document.getElementById('generation-checkpoint-list');
+    box.hidden = !(job.checkpoints || []).length;
+    if (box.hidden) return;
+    box.innerHTML = '<strong>Validated checkpoints from this job</strong>';
+    job.checkpoints.forEach((q, index) => {
+      const detail = document.createElement('div');
+      detail.className = 'validation-detail';
+      const v = q.validation || {};
+      const dc = v.difficulty_check || {};
+      const corrected = v.hidden_outputs_corrected;
+      const correctedText = corrected === true ? 'corrected automatically' :
+        (corrected === false ? 'no correction needed' : 'review the execution report');
+      const checks = [
+        v.execution_check || 'execution consistency: not reported',
+        v.starter_check || 'starter execution: not reported',
+        v.citation_check ? `${v.citation_check} (${(v.grounding_terms || []).join(', ') || 'no terms reported'})` : 'grounding: not reported',
+        `language: ${v.language_check || 'not reported'}`,
+        `difficulty: ${dc.consistent ? 'consistent' : 'review required'} (estimate ${dc.estimate || 'unknown'})`,
+        `hidden outputs: ${correctedText}`,
+      ].join(' · ');
+      detail.innerHTML = `<strong>#${index + 1} ${escapeHtml(q.title || 'Untitled')}</strong><span>${escapeHtml(checks)}</span>`;
+      box.appendChild(detail);
+    });
   }
 
   function renderJob() {
     const job = currentJob;
-    const rejBox = document.getElementById('res-rejected');
-    if (job.rejected && job.rejected.length) {
-      rejBox.hidden = false;
-      rejBox.textContent = `${job.rejected.length} candidate(s) rejected by validation: ` +
-        job.rejected.map(r => `${r.stage} — ${r.detail}`).join(' · ');
-    } else {
-      rejBox.hidden = true;
-    }
+    renderRejections(job);
     if (!job.questions.length) {
+      renderCheckpoints(job);
       resultCard.classList.remove('hidden');
-      ['res-title'].forEach(id => document.getElementById(id).textContent = 'No question passed validation');
+      document.getElementById('res-title').textContent = 'No question passed validation';
       document.getElementById('res-desc-text').textContent = job.error || '';
       document.getElementById('res-validation').textContent = '';
       document.getElementById('res-refs-list').textContent = (job.sources || []).map(s => s.title).join(', ') || '—';
@@ -441,10 +545,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const v = q.validation || {};
     const dc = v.difficulty_check || {};
-    document.getElementById('res-validation').textContent =
-      `✓ Reference solution passed all ${q.test_cases.length} tests in the sandbox · ✓ starter code compiles · ` +
-      `✓ citations verified · difficulty check: ${dc.consistent ? 'consistent' : 'please review'} ` +
-      `(estimate ${dc.estimate || '?'}) · generated in ${v.generation_s || '?'}s`;
+    const corrected = v.hidden_outputs_corrected;
+    const correctedText = corrected === true ? 'corrected automatically' :
+      (corrected === false ? 'no correction needed' : 'review required');
+    const checks = [
+      `Execution: ${v.execution_check || 'not reported'}`,
+      `Starter: ${v.starter_check || 'not reported'}`,
+      v.citation_check ? `Grounding: ${v.citation_check} (${(v.grounding_terms || []).join(', ') || 'no terms reported'})` : 'Grounding: not reported',
+      `Language: ${v.language_check || 'not reported'}`,
+      `Difficulty: ${dc.consistent ? 'consistent' : 'review required'} (estimate ${dc.estimate || 'unknown'})`,
+      `Hidden outputs: ${correctedText}`,
+      `Generated in ${v.generation_s || '?'}s`,
+    ];
+    document.getElementById('res-validation').innerHTML = '<div class="validation-detail">' +
+      checks.map(check => `<span>${escapeHtml(check)}</span>`).join('') + '</div>';
 
     document.getElementById('res-desc-text').innerHTML = formatMarkdown(q.description || '');
     document.getElementById('res-code-text').textContent =
@@ -485,7 +599,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentGeneratedQuestion || !currentJob) return;
     const moduleId = (currentJob.module && currentJob.module.id) || moduleSelect.value;
     if (!moduleId) {
-      alert('Please select a target module first.');
+      showError('Choose a target module first.');
       return;
     }
 
@@ -493,33 +607,42 @@ document.addEventListener('DOMContentLoaded', () => {
     addBtn.textContent = 'Saving…';
 
     try {
-      const res = await fetch('/api/faculty-agent/add-question/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
-        body: JSON.stringify({ job_id: currentJob.job_id, index: currentGeneratedQuestion.index, module_id: moduleId })
+      const data = await workflow.requestJSON('/api/faculty-agent/add-question/', {
+        method: 'POST', csrf: true, csrfRoot: modal, timeoutMs: 15000,
+        body: JSON.stringify({ job_id: currentJob.job_id, index: currentGeneratedQuestion.index, module_id: moduleId }),
       });
-      const data = await res.json();
-      if (data.success) {
-        currentGeneratedQuestion.saved_question_id = data.question_id;
-        document.getElementById('banner-msg').textContent = data.message;
-        document.getElementById('banner-view-link').href = data.question_url;
-        document.getElementById('banner-edit-link').href = data.edit_url;
-        successBanner.classList.remove('hidden');
-        addBtn.textContent = '✓ Saved for review';
-      } else {
-        addBtn.disabled = false;
-        addBtn.textContent = saveLabel();
-        alert('Failed to save question: ' + (data.error || 'Unknown error'));
-      }
+      currentGeneratedQuestion.saved_question_id = data.question_id;
+      document.getElementById('banner-msg').textContent = data.message;
+      document.getElementById('banner-view-link').href = data.question_url;
+      document.getElementById('banner-edit-link').href = data.edit_url;
+      document.getElementById('banner-view-link').parentElement.hidden = false;
+      successBanner.classList.remove('hidden');
+      addBtn.textContent = '✓ Saved for review';
     } catch (err) {
+      if (err.name === 'AbortError') return;
       addBtn.disabled = false;
       addBtn.textContent = saveLabel();
-      alert('Network error while saving question.');
+      showError(err.message || 'The question could not be saved. Check whether it was already saved before trying again.');
     }
   });
 
   retryBtn.addEventListener('click', () => {
+    if (jobPoll) jobPoll.stop();
     form.dispatchEvent(new Event('submit'));
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    if (jobPoll) jobPoll.stop();
+  });
+  document.getElementById('agent-resume-btn').addEventListener('click', () => {
+    const jobId = workflow.readId(sessionJobKey);
+    if (jobId) pollJob(jobId);
+  });
+  window.addEventListener('pagehide', () => { if (jobPoll) jobPoll.stop(); });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    const jobId = workflow.readId(sessionJobKey);
+    if (jobId) pollJob(jobId);
   });
 
   function getCookie(name) {

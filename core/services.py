@@ -1,6 +1,8 @@
 # Standard library
 from difflib import SequenceMatcher
 from io import BytesIO
+from collections import Counter, defaultdict
+import json
 import random
 import logging
 # Third-party
@@ -9,12 +11,13 @@ import qrcode
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.mail import send_mail
+from django.db import transaction
 from django.db.models import Count, Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 # Local imports
 from .models import AssignedQuestion, Attendance, Certificate, CertificateRequest, Course, LabSession, Module, ModuleQuestionAssignment, Notification, Progress, Question, Submission, User
-from .sandbox import run_code, language_for_id, inject_headers
+from .sandbox import run_code, language_for_id, inject_headers, starter_code_for_language
 from .certificate_generator import generate_certificate_pdf
 
 logger = logging.getLogger(__name__)
@@ -72,7 +75,92 @@ def student_performance_band(student):
     return "support"
 
 
-ALL_DIFFICULTIES = "all"  # assignment over every question of a module (DBMS modules have no levels)
+ALL_DIFFICULTIES = "all"
+PLACEMENT_CATEGORIES = ("placement_training", "advanced_placement_training")
+LEVEL_QUOTAS = {Question.Difficulty.EASY: 5, Question.Difficulty.MEDIUM: 4, Question.Difficulty.HARD: 3}
+
+
+def is_flat_module(module):
+    return module.category in PLACEMENT_CATEGORIES or "dbms" in (module.category or "").lower()
+
+
+def module_question_quota(module, active_count=None, difficulty_counts=None):
+    """One authoritative quota for assignments, cards, reports and certificates."""
+    if difficulty_counts is None and (active_count is None or not is_flat_module(module)):
+        difficulty_counts = Counter(module.questions.filter(is_active=True).values_list("difficulty", flat=True))
+    if active_count is None:
+        active_count = sum(difficulty_counts.values())
+    if module.category in PLACEMENT_CATEGORIES:
+        return min(7, active_count)
+    if is_flat_module(module):
+        return min(5, active_count)
+    return sum(min(cap, difficulty_counts.get(level, 0)) for level, cap in LEVEL_QUOTAS.items())
+
+
+def assignment_question_quota(module, difficulty):
+    if is_flat_module(module):
+        return module_question_quota(module)
+    return min(LEVEL_QUOTAS[difficulty], module.questions.filter(is_active=True, difficulty=difficulty).count())
+
+
+def completed_question_ids(student, questions):
+    """A main question with active parts is solved only when every part passes."""
+    from .models import SubQuestion
+
+    ids = {q.pk for q in questions}
+    required = defaultdict(set)
+    for main_id, sub_id in SubQuestion.objects.filter(main_question_id__in=ids, is_active=True).values_list("main_question_id", "id"):
+        required[main_id].add(sub_id)
+    main_done, parts_done = set(), defaultdict(set)
+    for qid, subid in Submission.objects.filter(student=student, question_id__in=ids, status=Submission.Status.ACCEPTED).values_list("question_id", "subquestion_id"):
+        if subid is None:
+            main_done.add(qid)
+        else:
+            parts_done[qid].add(subid)
+    return {qid for qid in ids if (required[qid] <= parts_done[qid] if required[qid] else qid in main_done)}
+
+
+def progress_counts_for_modules(student_ids, modules):
+    """Bulk completion calculation: no per-student/per-question report queries."""
+    from .models import SubQuestion
+
+    modules, student_ids = list(modules), list(student_ids)
+    questions = list(Question.objects.filter(module__in=modules, is_active=True).values("id", "module_id", "difficulty"))
+    by_module, required = defaultdict(list), defaultdict(set)
+    for q in questions:
+        by_module[q["module_id"]].append(q)
+    qids = [q["id"] for q in questions]
+    for main_id, sub_id in SubQuestion.objects.filter(main_question_id__in=qids, is_active=True).values_list("main_question_id", "id"):
+        required[main_id].add(sub_id)
+    attempted, main_done, parts_done = defaultdict(set), defaultdict(set), defaultdict(set)
+    rows = Submission.objects.filter(student_id__in=student_ids, question_id__in=qids).order_by().values_list(
+        "student_id", "question_id", "subquestion_id", "status").distinct()
+    for sid, qid, subid, status in rows:
+        attempted[sid].add(qid)
+        if status == Submission.Status.ACCEPTED:
+            if subid is None:
+                main_done[sid].add(qid)
+            else:
+                parts_done[sid, qid].add(subid)
+    result = {}
+    for module in modules:
+        pool = by_module[module.pk]
+        counts = Counter(q["difficulty"] for q in pool)
+        total = module_question_quota(module, len(pool), counts)
+        for sid in student_ids:
+            done = {q["id"] for q in pool if (required[q["id"]] <= parts_done[sid, q["id"]]
+                    if required[q["id"]] else q["id"] in main_done[sid])}
+            tried = {q["id"] for q in pool} & attempted[sid]
+            if is_flat_module(module):
+                completed, attempted_count = min(total, len(done)), min(total, len(tried))
+            else:
+                completed = sum(min(LEVEL_QUOTAS[level], sum(q["id"] in done for q in pool if q["difficulty"] == level))
+                                for level in LEVEL_QUOTAS)
+                attempted_count = sum(min(LEVEL_QUOTAS[level], sum(q["id"] in tried for q in pool if q["difficulty"] == level))
+                                      for level in LEVEL_QUOTAS)
+            result[sid, module.pk] = {"total": total, "completed": completed, "attempted": attempted_count,
+                                      "completed_ids": done, "percentage": completed / total * 100 if total else 0}
+    return result
 
 
 def choose_adaptive_questions(student, module, difficulty, count=5):
@@ -91,13 +179,7 @@ def choose_adaptive_questions(student, module, difficulty, count=5):
 
     needed_optional = max(0, count - len(mandatory_qs))
 
-    accepted_ids = set(
-        Submission.objects.filter(
-            student=student,
-            status=Submission.Status.ACCEPTED,
-            question__in=all_questions,
-        ).values_list("question_id", flat=True)
-    )
+    accepted_ids = completed_question_ids(student, all_questions)
     unsolved = [question for question in optional_qs if question.id not in accepted_ids]
     pool = unsolved if len(unsolved) >= needed_optional else unsolved + [question for question in optional_qs if question.id in accepted_ids]
 
@@ -116,109 +198,95 @@ def choose_adaptive_questions(student, module, difficulty, count=5):
 
 
 def sync_assignment_completion(assignment):
-    accepted_ids = set(
-        Submission.objects.filter(
-            student=assignment.student,
-            status=Submission.Status.ACCEPTED,
-            question__assigned_slots__assignment=assignment,
-        ).values_list("question_id", flat=True)
-    )
-    # Also get accepted subquestion IDs for DBMS modules
-    accepted_subquestion_ids = set()
-    if "dbms" in assignment.module.category.lower():
-        from .models import SubQuestion
-        accepted_subquestion_ids = set(
-            Submission.objects.filter(
-                student=assignment.student,
-                status=Submission.Status.ACCEPTED,
-                subquestion__isnull=False,
-                subquestion__main_question__assigned_slots__assignment=assignment,
-            ).values_list("subquestion_id", flat=True)
-        )
-    
     now = timezone.now()
-    slots = list(assignment.assigned_questions.select_related("question"))
-    changed = False
-
-    for index, slot in enumerate(slots):
+    eligible = assignment.assigned_questions.filter(question__is_active=True, question__module=assignment.module)
+    if not is_flat_module(assignment.module):
+        eligible = eligible.filter(question__difficulty=assignment.difficulty)
+    slots = list(eligible.select_related("question").order_by("order"))
+    accepted_ids = completed_question_ids(assignment.student, [slot.question for slot in slots])
+    for slot in slots:
+        fields = []
         if not slot.unlocked_at:
             slot.unlocked_at = now
-            changed = True
-        
-        # Check if this question is completed
-        question_completed = False
-        if "dbms" in assignment.module.category.lower():
-            # For DBMS modules, check if all sub-questions are completed
-            from .models import SubQuestion
-            subquestions = SubQuestion.objects.filter(main_question=slot.question, is_active=True)
-            if subquestions.exists():
-                # All sub-questions must be completed
-                completed_subquestion_ids = set(
-                    Submission.objects.filter(
-                        student=assignment.student,
-                        status=Submission.Status.ACCEPTED,
-                        subquestion__in=subquestions
-                    ).values_list("subquestion_id", flat=True)
-                )
-                question_completed = len(completed_subquestion_ids) == len(subquestions)
-            else:
-                # No sub-questions, fall back to main question completion
-                question_completed = slot.question_id in accepted_ids
-        else:
-            # Non-DBMS modules: check main question completion
-            question_completed = slot.question_id in accepted_ids
-            
+            fields.append("unlocked_at")
+        question_completed = slot.question_id in accepted_ids
         if question_completed and not slot.completed_at:
             slot.completed_at = now
-            changed = True
+            fields.append("completed_at")
         elif slot.completed_at and not question_completed:
             slot.completed_at = None
-            changed = True
-            
-        if slot.completed_at and index + 1 < len(slots) and not slots[index + 1].unlocked_at:
-            slots[index + 1].unlocked_at = now
-            changed = True
-
-    for slot in slots:
-        if slot.pk and (slot.unlocked_at or slot.completed_at or changed):
-            slot.save(update_fields=["unlocked_at", "completed_at"])
-
-    if slots and all(slot.completed_at for slot in slots) and not assignment.completed_at:
-        assignment.completed_at = now
-        assignment.save(update_fields=["completed_at"])
-    elif changed and assignment.completed_at and not all(slot.completed_at for slot in slots):
-        assignment.completed_at = None
+            fields.append("completed_at")
+        if fields:
+            slot.save(update_fields=fields)
+    quota = assignment_question_quota(assignment.module, assignment.difficulty)
+    complete = quota > 0 and len(accepted_ids) >= quota
+    if bool(assignment.completed_at) != complete:
+        assignment.completed_at = now if complete else None
         assignment.save(update_fields=["completed_at"])
     return slots
 
 
-def get_or_create_module_assignment(student, module, difficulty=Question.Difficulty.EASY, count=5):
-    assignment, created = ModuleQuestionAssignment.objects.get_or_create(
-        student=student,
-        module=module,
-        difficulty=difficulty,
-    )
-    if created or not assignment.assigned_questions.exists():
-        AssignedQuestion.objects.filter(assignment=assignment).delete()
-        for index, question in enumerate(choose_adaptive_questions(student, module, difficulty, count=count), start=1):
-            AssignedQuestion.objects.create(
-                assignment=assignment,
-                question=question,
-                order=index,
-                unlocked_at=timezone.now(),
-            )
+def get_or_create_module_assignment(student, module, difficulty=Question.Difficulty.EASY, count=None):
+    if is_flat_module(module):
+        difficulty = ALL_DIFFICULTIES
+    elif difficulty not in LEVEL_QUOTAS:
+        raise ValueError("Invalid assignment difficulty")
+    quota = assignment_question_quota(module, difficulty)
+    count = quota if count is None else max(0, min(count, quota))
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=student.pk)
+        assignment, _ = ModuleQuestionAssignment.objects.get_or_create(student=student, module=module, difficulty=difficulty)
+        if difficulty == ALL_DIFFICULTIES:
+            # Merge old level-specific sets, keeping question identity and work.
+            legacy = ModuleQuestionAssignment.objects.filter(student=student, module=module).exclude(pk=assignment.pk)
+            existing = {slot.question_id: slot for slot in assignment.assigned_questions.all()}
+            order = max((slot.order for slot in existing.values()), default=0)
+            for slot in AssignedQuestion.objects.filter(assignment__in=legacy).order_by("assignment__created_at", "order", "pk"):
+                if slot.question_id in existing:
+                    kept = existing[slot.question_id]
+                    for field in ("unlocked_at", "completed_at"):
+                        dates = [date for date in (getattr(kept, field), getattr(slot, field)) if date]
+                        setattr(kept, field, min(dates) if dates else None)
+                    kept.save(update_fields=["unlocked_at", "completed_at"])
+                else:
+                    order += 1
+                    slot.assignment, slot.order = assignment, order
+                    slot.save(update_fields=["assignment", "order"])
+                    existing[slot.question_id] = slot
+            legacy.delete()  # derived assignment rows only, never questions or submissions
+        slots = assignment.assigned_questions
+        attempted = set(Submission.objects.filter(student=student, question_id__in=slots.values("question_id"))
+                        .values_list("question_id", flat=True))
+        stale = slots.filter(Q(question__is_active=False) | ~Q(question__module=module))
+        if difficulty != ALL_DIFFICULTIES:
+            stale = slots.filter(Q(question__is_active=False) | ~Q(question__module=module)
+                                 | ~Q(question__difficulty=difficulty))
+        stale.exclude(question_id__in=attempted).filter(completed_at__isnull=True).delete()
+        eligible = slots.filter(question__is_active=True, question__module=module)
+        if difficulty != ALL_DIFFICULTIES:
+            eligible = eligible.filter(question__difficulty=difficulty)
+        if eligible.count() > count:
+            # Repair oversized legacy sets, but never withdraw a question on
+            # which the student has already worked (even beyond today's quota).
+            ordered = list(eligible.select_related("question").order_by("order"))
+            preserved = [s for s in ordered if s.question_id in attempted or s.completed_at]
+            remaining = [s for s in ordered if s not in preserved]
+            remaining.sort(key=lambda s: (not s.question.is_mandatory, s.order))
+            kept = preserved + remaining[:max(0, count - len(preserved))]
+            eligible.exclude(pk__in=[s.pk for s in kept]).delete()
+        existing = set(eligible.values_list("question_id", flat=True))
+        if len(existing) < count:
+            candidates = choose_adaptive_questions(student, module, difficulty, count=count + len(existing))
+            order = max(slots.values_list("order", flat=True), default=0)
+            for question in [q for q in candidates if q.pk not in existing][:count - len(existing)]:
+                order += 1
+                AssignedQuestion.objects.create(assignment=assignment, question=question, order=order, unlocked_at=timezone.now())
     sync_assignment_completion(assignment)
     return assignment
 
 
 def current_unlocked_question(assignment):
-    sync_assignment_completion(assignment)
-    return (
-        assignment.assigned_questions.filter(unlocked_at__isnull=False, completed_at__isnull=True)
-        .select_related("question")
-        .order_by("order")
-        .first()
-    )
+    return next((slot for slot in sync_assignment_completion(assignment) if not slot.completed_at), None)
 
 
 def evaluate_submission(submission_id):
@@ -226,7 +294,11 @@ def evaluate_submission(submission_id):
     Evaluate a submission against all hidden test cases.
     Uses a thread pool sized for production load (400 concurrent users).
     """
-    submission = Submission.objects.select_related("question", "student").get(pk=submission_id)
+    claimed = Submission.objects.filter(pk=submission_id, status=Submission.Status.PENDING, manually_graded=False).update(
+        status=Submission.Status.RUNNING, error_output="", judge_output="", score=0)
+    if not claimed:
+        return Submission.objects.filter(pk=submission_id).first()
+    submission = Submission.objects.select_related("question", "student", "subquestion").get(pk=submission_id)
     
     # Determine if this is for a sub-question
     if submission.subquestion:
@@ -241,18 +313,20 @@ def evaluate_submission(submission_id):
     if not tests:
         tests = list(question.test_cases.all())
 
-    submission.status = Submission.Status.RUNNING
-    submission.save(update_fields=["status"])
-
     passed = 0
     test_results = []
     worst_status = Submission.Status.ACCEPTED
     max_time = 0.0
     max_memory = 0
 
-    # Resolve the language once from the submission (fallback to the question).
-    language = language_for_id(submission.language_id or question.language_id)
-    evaluated_code = inject_headers(submission.code, question.starter_code)
+    # Resolve the language once from the submission (fallback to the question),
+    # then inject only the headers that language can actually parse.
+    submission_language_id = submission.language_id or question.language_id
+    language = language_for_id(submission_language_id)
+    starter_code = starter_code_for_language(
+        question.starter_code, question.starter_codes, submission_language_id
+    )
+    evaluated_code = inject_headers(submission.code, starter_code, language=language)
 
     def evaluate_single_test(test):
         result = run_code(
@@ -301,6 +375,8 @@ def evaluate_submission(submission_id):
             )
 
             test_results.append({
+                "test_case_id": test.pk,
+                "is_sample": test.is_sample,
                 "stdin": test.stdin or "",
                 "expected": test.expected_output or "",
                 "actual": actual_output or "",
@@ -334,65 +410,81 @@ def evaluate_submission(submission_id):
             submission.error_output = "No test cases configured for this question."
             submission.score = 0
             submission.judge_output = "[]"
-            submission.save()
-            return submission
-        submission.score = round((passed / total) * 100)
-        submission.status = Submission.Status.ACCEPTED if passed == total else worst_status
+        else:
+            submission.score = round((passed / total) * 100)
+            submission.status = Submission.Status.ACCEPTED if passed == total else worst_status
         submission.execution_time = max_time
         submission.memory_used = max_memory
-        import json
         submission.judge_output = json.dumps(test_results)
     except Exception as exc:
         logger.error(f"Evaluation error for submission {submission_id}: {exc}", exc_info=True)
         submission.status = Submission.Status.INTERNAL_ERROR
-        submission.error_output = str(exc)
-    finally:
-        submission.judged_at = timezone.now()
-        submission.save()
+        submission.error_output = "Evaluation could not finish. Please try again later."
+    submission.judged_at = timezone.now()
+    final_fields = ("status", "score", "execution_time", "memory_used", "judge_output", "error_output", "judged_at")
+    with transaction.atomic():
+        # Expiry and manual grading are terminal. A late worker must not revive
+        # them, overwrite faculty decisions, or award points from stale results.
+        current = Submission.objects.select_for_update().filter(pk=submission_id, status=Submission.Status.RUNNING, manually_graded=False).first()
+        if current is None:
+            return Submission.objects.filter(pk=submission_id).first()
+        Submission.objects.filter(pk=current.pk).update(**{field: getattr(submission, field) for field in final_fields})
         try:
             from .points import award_points
             award_points(submission)
         except Exception as e:
             logger.error(f"Points award error for submission {submission_id}: {e}", exc_info=True)
-        try:
-            for assignment in ModuleQuestionAssignment.objects.filter(student=submission.student, module=submission.question.module):
-                sync_assignment_completion(assignment)
-            update_progress(submission.student, submission.question.module)
-        except Exception as e:
-            logger.error(f"Progress update error for submission {submission_id}: {e}")
+    try:
+        for assignment in ModuleQuestionAssignment.objects.filter(student=submission.student, module=submission.question.module):
+            sync_assignment_completion(assignment)
+        update_progress(submission.student, submission.question.module)
+    except Exception as e:
+        logger.error(f"Progress update error for submission {submission_id}: {e}")
     return submission
 
 
 def update_progress(student, module):
-    # For DBMS modules, count sub-questions instead of questions
-    if "dbms" in module.category.lower():
-        # Get all sub-questions for active main questions in this module
-        from .models import SubQuestion
-        subquestions = SubQuestion.objects.filter(
-            main_question__module=module,
-            main_question__is_active=True,
-            is_active=True
-        )
-        total = min(12, subquestions.count())  # cap at 12 sub-questions
-        attempted = subquestions.filter(submissions__student=student).distinct().count()
-        completed = subquestions.filter(submissions__student=student, submissions__status=Submission.Status.ACCEPTED).distinct().count()
-        completed = min(completed, total)
-    else:
-        questions = Question.objects.filter(module=module, is_active=True)
-        if module.category in ["placement_training", "advanced_placement_training"]:
-            total = min(7, questions.count())
-        else:
-            total = min(12, questions.count())
-        attempted = questions.filter(submissions__student=student).distinct().count()
-        completed = questions.filter(submissions__student=student, submissions__status=Submission.Status.ACCEPTED).distinct().count()
-        completed = min(completed, total)
-    percentage = (completed / total * 100) if total else 0
+    counts = progress_counts_for_modules([student.pk], [module])[student.pk, module.pk]
     progress, _ = Progress.objects.update_or_create(
         student=student,
         module=module,
-        defaults={"attempted": attempted, "completed": completed, "percentage": percentage},
+        defaults={key: counts[key] for key in ("attempted", "completed", "percentage")},
     )
     return progress
+
+
+def submission_feedback(submission, faculty=False):
+    """Student feedback never serialises hidden input, output, stderr or legacy blobs."""
+    if faculty:
+        return submission.judge_output, submission.error_output
+    try:
+        tests = json.loads(submission.judge_output or "[]")
+    except (TypeError, ValueError):
+        tests = []
+    public = []
+    for test in tests if isinstance(tests, list) else []:
+        if not isinstance(test, dict):
+            continue
+        status = test.get("status", "")
+        item = {"passed": test.get("passed") is True, "status": status if status in Submission.Status.values else "",
+                "is_sample": test.get("is_sample") is True}
+        if item["is_sample"]:
+            item.update({field: str(test.get(field, "")) for field in ("stdin", "expected", "actual", "error")})
+        elif submission.status == Submission.Status.COMPILE_ERROR:
+            item["error"] = str(test.get("error", ""))  # compilation does not consume test input
+        public.append(item)
+    error = ""
+    if submission.error_output:
+        if submission.status == Submission.Status.COMPILE_ERROR:
+            error = submission.error_output
+        elif submission.status == Submission.Status.INTERNAL_ERROR:
+            safe = ("No test cases configured for this question.", "Timed out while waiting for evaluation. Please resubmit.",
+                    "The evaluation worker is unavailable. Your code is saved; please retry later.",
+                    "Evaluation could not finish. Please try again later.")
+            error = submission.error_output if submission.error_output in safe else "Evaluation could not finish. Please try again later."
+        else:
+            error = "Your program failed a test. Hidden test data and runtime output are private; use a public example to debug."
+    return json.dumps(public), error
 
 
 def student_progress(student):
@@ -402,10 +494,13 @@ def student_progress(student):
         modules = modules.filter(
             Q(course__available_from_semester__lte=current_semester) | Q(course__isnull=True)
         )
-    modules = modules.annotate(total=Count("questions", filter=Q(questions__is_active=True)))
+    modules = list(modules)
+    counts = progress_counts_for_modules([student.pk], modules)
     rows = []
     for module in modules:
-        rows.append(update_progress(student, module))
+        row, _ = Progress.objects.update_or_create(student=student, module=module, defaults={
+            key: counts[student.pk, module.pk][key] for key in ("attempted", "completed", "percentage")})
+        rows.append(row)
     return rows
 
 
@@ -421,34 +516,8 @@ def _student_primary_category(student):
     return "c_programming"
 
 
-def module_question_quota(module, active_count):
-    """How many questions of a module count towards completion (same caps as the dashboard)."""
-    if module.category in ("placement_training", "advanced_placement_training"):
-        return min(7, active_count)
-    if "dbms" in (module.category or "").lower():
-        return min(5, active_count)
-    return min(12, active_count)
-
-
 def solved_in_module(student, module):
-    """Distinct active questions of `module` the student has solved. A DBMS question with
-    sub-questions counts once every active sub-question is accepted."""
-    accepted = Submission.objects.filter(
-        student=student, question__module=module, question__is_active=True, status=Submission.Status.ACCEPTED,
-    )
-    if "dbms" not in (module.category or "").lower():
-        return accepted.values("question_id").distinct().count()
-    from .models import SubQuestion
-
-    solved = 0
-    for question in module.questions.filter(is_active=True):
-        subs = set(SubQuestion.objects.filter(main_question=question, is_active=True).values_list("id", flat=True))
-        done = accepted.filter(question=question)
-        if subs:
-            solved += subs <= set(done.filter(subquestion__in=subs).values_list("subquestion_id", flat=True))
-        else:
-            solved += done.exists()
-    return solved
+    return progress_counts_for_modules([student.pk], [module])[student.pk, module.pk]["completed"]
 
 
 def overall_percentage(student, course=None):
@@ -460,12 +529,9 @@ def overall_percentage(student, course=None):
         target_modules = Module.objects.filter(is_active=True, category=category)
 
     total = completed = 0
-    for module in target_modules.annotate(active=Count("questions", filter=Q(questions__is_active=True))):
-        quota = module_question_quota(module, module.active)
-        if not quota:
-            continue
-        total += quota
-        completed += min(quota, solved_in_module(student, module))
+    for counts in progress_counts_for_modules([student.pk], target_modules).values():
+        total += counts["total"]
+        completed += counts["completed"]
     return (completed / total * 100) if total else 0
 
 
@@ -484,10 +550,7 @@ def certificate_eligible(student, course=None):
 
     mandatory_questions = Question.objects.filter(module__in=target_modules, is_active=True, is_mandatory=True)
     mandatory_total = mandatory_questions.count()
-    mandatory_done = mandatory_questions.filter(
-        submissions__student=student,
-        submissions__status=Submission.Status.ACCEPTED,
-    ).distinct().count()
+    mandatory_done = len(completed_question_ids(student, mandatory_questions))
     return pct >= settings.CERTIFICATE_THRESHOLD and mandatory_done == mandatory_total, pct
 
 

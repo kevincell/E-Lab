@@ -4,6 +4,14 @@
 
 @import url('../fonts/fonts.css');
 
+/* Visibility utilities. Scripts toggle either the `hidden` class or the
+   `hidden` attribute, so both must beat component display rules (for example
+   `.agent-banner.error { display: flex }`). */
+.hidden,
+[hidden] {
+  display: none !important;
+}
+
 /* View Transition Animations */
 :root {
   --x: 50%;
@@ -5372,6 +5380,29 @@ body.is-maximized-page .monaco-editor {
 .agent-banner.success a {
   color: #ffffff;
   text-decoration: underline;
+}
+
+.agent-banner.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 12px;
+  color: #fca5a5;
+  font-size: 13px;
+}
+
+.validation-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary, #cbd5e1);
+}
+
+.validation-detail strong {
+  color: var(--text-primary, #ffffff);
 }
 
 /* =========================================================

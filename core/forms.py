@@ -3,7 +3,7 @@ from django.contrib.auth.forms import UserCreationForm
 from django.template.defaultfilters import slugify
 from typing import ClassVar
 
-from .models import Course, Module, OpenEndedQuestion, Question, Quiz, Submission, TestCase, User, SubQuestion
+from .models import Course, Module, LabExam, OpenEndedQuestion, Question, Quiz, Submission, TestCase, User, SubQuestion
 
 
 class MultipleFileInput(forms.ClearableFileInput):
@@ -61,7 +61,7 @@ class SubmissionForm(forms.ModelForm):
         model = Submission
         fields = ("code", "subquestion")
         widgets: ClassVar[dict] = {
-            "code": forms.Textarea(attrs={"rows": 25, "spellcheck": "false", "class": "code-editor"}),
+            "code": forms.Textarea(attrs={"rows": 25, "spellcheck": "false", "class": "code-editor", "aria-label": "Solution source code"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -73,11 +73,13 @@ class SubmissionForm(forms.ModelForm):
         # If we have a question, set the subquestion queryset to its subquestions
         if question:
             self.fields['subquestion'].queryset = question.subquestions.filter(is_active=True)
+            self.fields['subquestion'].required = self.fields['subquestion'].queryset.exists()
             # If we have a specific subquestion_id, set it as initial
             if subquestion_id:
                 try:
                     subquestion = question.subquestions.get(id=subquestion_id, is_active=True)
                     self.fields['subquestion'].initial = subquestion
+                    self.fields['subquestion'].queryset = self.fields['subquestion'].queryset.filter(pk=subquestion.pk)
                 except SubQuestion.DoesNotExist:
                     pass
 
@@ -257,3 +259,57 @@ class QuizForm(forms.ModelForm):
         for field in self.fields:
             if field != 'description' and field != 'is_active' and field != 'show_results':
                 self.fields[field].required = True
+
+
+class LabExamForm(forms.ModelForm):
+    class Meta:
+        model = LabExam
+        fields = ("course", "module", "title", "exam_date", "duration_minutes", "question_count")
+        widgets = {
+            "exam_date": forms.DateInput(attrs={"type": "date"}),
+            "duration_minutes": forms.NumberInput(attrs={"min": 1}),
+            "question_count": forms.NumberInput(attrs={"min": 1}),
+            "title": forms.TextInput(attrs={"placeholder": "e.g. Lab Exam 1 — Arrays & Strings"}),
+        }
+        help_texts = {
+            "module": "Optional. Leave blank to draw from all active lab-manual questions in the course.",
+            "question_count": "Number of randomized lab-manual questions each student receives.",
+            "exam_date": "Scheduled day for this exam. You can start it anytime on or around this day.",
+        }
+
+    def __init__(self, *args, **kwargs):
+        user = kwargs.pop("user", None)
+        super().__init__(*args, **kwargs)
+        courses = Course.objects.filter(is_active=True)
+        modules = Module.objects.filter(is_active=True)
+        if user and getattr(user, "is_faculty_like", False):
+            managed = user.managed_courses.filter(is_active=True)
+            if managed.exists():
+                courses = managed
+                modules = modules.filter(course__in=managed)
+        self.fields["course"].queryset = courses.order_by("name")
+        self.fields["module"].queryset = modules.select_related("course").order_by("course__name", "order", "name")
+        self.fields["module"].required = False
+        self.fields["module"].empty_label = "All modules in course (lab-manual question pool)"
+        for name in ("course", "title", "exam_date", "duration_minutes", "question_count"):
+            self.fields[name].required = True
+
+    def clean(self):
+        cleaned = super().clean()
+        course = cleaned.get("course")
+        module = cleaned.get("module")
+        count = cleaned.get("question_count") or 0
+        if module and course and module.course_id != course.id:
+            self.add_error("module", "Selected module does not belong to the selected course.")
+        # Validate pool availability when we have enough info (best-effort; can be rechecked on start)
+        if course and count:
+            from .models import Question
+            pool = Question.objects.filter(module__course=course, is_active=True)
+            if module:
+                pool = pool.filter(module=module)
+            available = pool.count()
+            if available <= 0:
+                self.add_error("question_count", "No active lab-manual questions are available in this pool.")
+            elif count > available:
+                self.add_error("question_count", f"Only {available} active lab-manual question(s) available in this pool.")
+        return cleaned

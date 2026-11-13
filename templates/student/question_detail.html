@@ -4,6 +4,28 @@
 {% block content %}
 <div id="fullscreen-toast" class="fullscreen-toast" role="status" aria-live="polite"></div>
 
+{% if lab_exam_attempt %}
+<div class="panel" style="margin: 0 0 16px 0; padding: 12px 16px; border-left: 4px solid #e11d48; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+  <div>
+    <strong>Lab Exam:</strong> {{ lab_exam.title }} &middot; Question in your randomized set.
+    {% if lab_exam_attempt.is_active and lab_exam.is_running %}
+      {% if lab_exam_remaining_seconds is not None %}<span id="lab-exam-timer" data-remaining="{{ lab_exam_remaining_seconds }}" style="margin-left:8px; font-weight:600;">Time left: --:--</span>{% endif %}
+    {% elif lab_exam_attempt.finished_at %}
+      <span class="muted" style="margin-left:8px;">Attempt submitted (review mode).</span>
+    {% else %}
+      <span class="muted" style="margin-left:8px;">Exam ended (review mode).</span>
+    {% endif %}
+  </div>
+  <a class="secondary as-link" href="{% url 'student_lab_exam_detail' lab_exam.id %}">Exam Overview</a>
+</div>
+{% if lab_exam_attempt.is_active and lab_exam.is_running %}
+<script>
+(function(){var t=document.getElementById('lab-exam-timer'); if(!t) return; var r=parseInt(t.getAttribute('data-remaining')||'0',10); var d=Date.now()+r*1000; function fmt(sec){sec=Math.max(0,Math.floor(sec));var m=Math.floor(sec/60),s=sec%60,h=Math.floor(m/60);m=m%60;return (h>0?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0');} function tick(){var l=Math.max(0,Math.round((d-Date.now())/1000)); t.textContent='Time left: '+fmt(l); if(l<=0){t.textContent='Time is up'; setTimeout(function(){window.location.href='{% url "student_lab_exam_detail" lab_exam.id %}';},1200); return;} setTimeout(tick,1000);} tick();})();
+</script>
+{% endif %}
+{% endif %}
+
+
 <!-- Animated Notification System Container -->
 <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
@@ -262,7 +284,7 @@
 
 <section class="toolbar">
   <div>
-    <p class="eyebrow">{{ display_question.module.name }} · {{ display_question.get_difficulty_display }}</p>
+    <p class="eyebrow">{{ question.module.name }} · {{ display_question.get_difficulty_display }}</p>
     {% if is_dbms_module and subquestion %}
       <div class="subquestion-tabs">
         <button type="button" class="tab-btn {% if subquestion_type == 'select' %}active{% endif %}" data-type="select">SELECT</button>
@@ -276,12 +298,12 @@
   </div>
   <div class="toolbar-actions" style="display: flex; align-items: center; gap: 12px;">
     <!-- Course / Semester Badge -->
-    {% if display_question.module.course %}
+    {% if question.module.course %}
     <div class="semester-badge badge-semester">
-      {% if display_question.module.course.semester %}
-        <span>Semester {{ display_question.module.course.semester }}</span>
-      {% elif display_question.module.course.year %}
-        <span>Year {{ display_question.module.course.year }}</span>
+      {% if question.module.course.semester %}
+        <span>Semester {{ question.module.course.semester }}</span>
+      {% elif question.module.course.year %}
+        <span>Year {{ question.module.course.year }}</span>
       {% endif %}
     </div>
     {% endif %}
@@ -299,7 +321,7 @@
       <svg class="icon-minimize" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display: none;"><path d="M8 3v3a2 2 0 0 1-2 2H3"></path><path d="M21 8h-3a2 2 0 0 1-2-2V3"></path><path d="M3 16h3a2 2 0 0 1-2 2v3"></path></svg>
       <span class="max-text">Focus mode</span>
     </button>
-    <a class="back-button as-link" href="{% url 'module_detail' display_question.module.id %}" data-leave-question>Back</a>
+    <a class="back-button as-link" href="{% url 'module_detail' question.module.id %}" data-leave-question>Back</a>
   </div>
 </section>
 
@@ -345,7 +367,7 @@
 
   <!-- MIDDLE: AI Tutor Hints Card (Click to Unlock Hints) -->
   <article class="hints-panel-card" id="hints-panel-container" style="margin-bottom: 24px;">
-    <div class="hints-card-header" id="hints-card-toggle" role="button" tabindex="0" aria-expanded="true">
+    <div class="hints-card-header" id="hints-card-toggle" role="button" tabindex="0" aria-expanded="true" aria-controls="hints-collapsible-body">
       <div style="display: flex; align-items: center; gap: 14px;">
         <div class="tutor-hint-icon" style="width: 42px; height: 42px; font-size: 20px;">🧠</div>
         <div>
@@ -353,7 +375,7 @@
             <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary);">AI Tutor — Theory &amp; Strategy Guidance</h3>
             <span class="hint-badge hint-badge-level-{{ hints_data.unlocked_count|default:0 }}" id="hints-unlocked-badge">{{ hints_data.unlocked_count|default:0 }} of {{ hints_data.max_hints|default:3 }} Unlocked</span>
           </div>
-          <span style="font-size: 12px; color: var(--text-muted);">Question-grounded concepts, algorithmic blueprints, and debugging insights</span>
+          <span style="font-size: 12px; color: var(--text-muted);">A nudge, a useful approach, then a specific debugging check — no solutions</span>
         </div>
       </div>
       <button type="button" class="secondary" id="hints-header-toggle-btn" style="min-height: 32px; padding: 0 14px; font-size: 12px;">
@@ -362,6 +384,8 @@
     </div>
 
     <div class="hints-card-body" id="hints-collapsible-body">
+      <p id="hint-poll-state" class="muted" role="status" aria-live="polite" hidden></p>
+      <button type="button" id="hint-resume-btn" class="secondary" hidden>Resume hint updates</button>
       <div class="hints-list" id="hints-dynamic-list" style="display: flex; flex-direction: column; gap: 12px; padding: 16px 20px;">
         {% for h in hints_data.hints %}
           <div class="hint-display-item hint-level-{{ h.hint_number }}" id="hint-item-{{ h.hint_number }}">
@@ -479,10 +503,10 @@
 <div style="display: flex; align-items: center; gap: 8px;">
   <span class="field-label">Language:</span>
   <select name="language_id_selector" id="language-select" class="language-select" aria-label="Select programming language">
-    <option value="50" {% if request.POST.language_id == "50" or not request.POST.language_id %}selected{% endif %}>C (GCC)</option>
-    <option value="54" {% if request.POST.language_id == "54" %}selected{% endif %}>C++ (G++)</option>
-    <option value="71" {% if request.POST.language_id == "71" %}selected{% endif %}>Python 3</option>
-    <option value="62" {% if request.POST.language_id == "62" %}selected{% endif %}>Java 17</option>
+    <option value="50" {% if selected_language_id == 50 %}selected{% endif %}>C (GCC)</option>
+    <option value="54" {% if selected_language_id == 54 %}selected{% endif %}>C++ (G++)</option>
+    <option value="71" {% if selected_language_id == 71 %}selected{% endif %}>Python 3</option>
+    <option value="62" {% if selected_language_id == 62 %}selected{% endif %}>Java 17</option>
   </select>
 </div>
 {% else %}
@@ -508,8 +532,13 @@
 
     <form method="post" class="submit-form" data-submit-form>
       {% csrf_token %}
+      {{ form.non_field_errors }}
+      {{ form.subquestion.errors }}
+      {{ form.subquestion }}
+      <input type="hidden" name="language_id" id="submitted-language-id" value="{{ selected_language_id }}">
       {{ form.code.errors }}
       {{ form.code }}
+      <p id="editor-load-state" class="muted" role="status" hidden></p>
 
       <div class="editor-chrome" id="editor-chrome-container" style="display: none;">
         <div class="editor-titlebar">
@@ -573,12 +602,20 @@
       </div>
     </form>
 
+    <section id="submission-tracker" class="latest-status" hidden>
+      <p id="submission-tracker-message" class="muted" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="submission-resume-btn" class="secondary" hidden>Resume checking</button>
+        <a id="submission-result-link" class="secondary as-link" hidden>View saved submission</a>
+      </div>
+    </section>
+
     <!-- Test Results -->
     <div class="test-results" id="test-results" style="display: none; margin-top: 24px;">
       <div class="results-header">
         <div class="results-heading">
           <h3 class="results-title" id="results-title" tabindex="-1">Test Results</h3>
-          <span class="results-status" id="results-status"></span>
+          <span class="results-status" id="results-status" role="status" aria-live="polite"></span>
         </div>
         <div class="results-actions">
           <button type="button" class="secondary" id="results-back-to-editor">↑ Back to editor</button>
@@ -594,7 +631,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
         <h3 class="results-title" style="margin: 0; font-size: 15px;">Custom Input / Test Execution</h3>
       </div>
-          <textarea id="custom-input-textarea" rows="3" class="custom-textarea" placeholder="Enter custom stdin here…"></textarea>
+          <textarea id="custom-input-textarea" rows="3" class="custom-textarea" aria-label="Custom input{% if question_language == 'sql' %} (SQLite setup statements){% endif %}" placeholder="{% if question_language == 'sql' %}Enter CREATE TABLE and INSERT setup statements…{% else %}Enter custom stdin here…{% endif %}"></textarea>
       <button type="button" id="run-custom-btn" class="secondary run-custom-btn">
         <svg id="run-custom-icon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
         <span id="run-custom-label">Run with Custom Input</span>
@@ -604,7 +641,7 @@
       <div id="custom-output-section" style="margin-top: 14px; display: none;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
           <span class="output-label">Output</span>
-          <span id="custom-output-status" style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px;"></span>
+          <span id="custom-output-status" role="status" aria-live="polite" style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px;"></span>
         </div>
         <pre id="custom-output-pre"></pre>
       </div>
@@ -612,19 +649,12 @@
   </article>
 </section>
 
-{{ question.starter_codes|json_script:"starter-codes-data" }}
+{{ display_question.starter_codes|json_script:"starter-codes-data" }}
 <script src="{% static 'vendor/monaco-editor/vs/loader.js' %}"></script>
 <script>
   // Global CSRF helper accessible across all scopes and handlers
   function getCsrfToken() {
-    const input = document.querySelector("input[name='csrfmiddlewaretoken']");
-    if (input && input.value) return input.value;
-    const cookies = document.cookie ? document.cookie.split(';') : [];
-    for (let c of cookies) {
-      c = c.trim();
-      if (c.startsWith('csrftoken=')) return decodeURIComponent(c.substring('csrftoken='.length));
-    }
-    return "";
+    return window.ELabWorkflow.csrfToken(document.querySelector('[data-submit-form]'));
   }
   window.getCsrfToken = getCsrfToken;
 
@@ -637,11 +667,13 @@
     c:      { monaco: "c",       filename: "main.c" },
     cpp:    { monaco: "cpp",     filename: "main.cpp" },
     java:   { monaco: "java",    filename: "Solution.java" },
-    python: { monaco: "python",  filename: "main.py" }
+    python: { monaco: "python",  filename: "main.py" },
+    sql:    { monaco: "sql",     filename: "query.sql" }
   };
   const langMeta = LANGUAGE_META[QUESTION_LANGUAGE] || LANGUAGE_META.c;
 
   const DEFAULT_SAMPLE_CODES = {
+    "82": `-- Write your query here\n`,
     "50": `#include <stdio.h>
 
 int main(void) {
@@ -684,48 +716,49 @@ public class Main {
     if (starterCodes_global[langId]) {
       return starterCodes_global[langId];
     }
-    const qStarter = "{{ question.starter_code|escapejs }}";
-    if (qStarter && qStarter.trim().length > 0 && (langId === "50" || langId === "{{ question.language_id }}")) {
+    const qStarter = "{{ display_question.starter_code|escapejs }}";
+    // Only fall back to the question's own starter for the question's own
+    // language — showing a C scaffold under the Python (or Java) tab, or a
+    // Python scaffold under the C tab, would poison the editor content.
+    const questionLanguageId = String("{{ display_question.language_id }}");
+    if (qStarter && qStarter.trim().length > 0 && langId === questionLanguageId) {
       return qStarter;
     }
-    return DEFAULT_SAMPLE_CODES[langId] || DEFAULT_SAMPLE_CODES["50"];
+    return DEFAULT_SAMPLE_CODES[langId] || DEFAULT_SAMPLE_CODES[questionLanguageId] || DEFAULT_SAMPLE_CODES["50"];
   }
 
-  const defaultLangId = document.getElementById("language-select") ? document.getElementById("language-select").value : "{{ question.language_id|default:'50' }}";
+  const defaultLangId = document.getElementById("language-select") ? document.getElementById("language-select").value : "{{ selected_language_id }}";
   if (textarea_global && !textarea_global.value.trim()) {
     textarea_global.value = getSampleCode(defaultLangId);
   }
 
   const langSelectGlobal = document.getElementById("language-select");
   const filenameLabelGlobal = document.getElementById("editor-filename");
+  const codeByLanguage = new Map();
+  let previousLanguageId = defaultLangId;
   if (langSelectGlobal) {
     langSelectGlobal.addEventListener("change", function(e) {
       const val = e.target.value;
+      // Switching a language must never erase the student's draft for another.
+      codeByLanguage.set(previousLanguageId, editor ? editor.getValue() : textarea_global.value);
+      previousLanguageId = val;
+      document.getElementById('submitted-language-id').value = val;
       let newLangMeta;
       if (val === "50") newLangMeta = LANGUAGE_META.c;
       else if (val === "54") newLangMeta = LANGUAGE_META.cpp;
       else if (val === "71") newLangMeta = LANGUAGE_META.python;
       else if (val === "62") newLangMeta = LANGUAGE_META.java;
+      else if (val === "82") newLangMeta = LANGUAGE_META.sql;
       else newLangMeta = LANGUAGE_META.c;
       
       if (filenameLabelGlobal) filenameLabelGlobal.textContent = newLangMeta.filename;
       
-      const sampleForLang = getSampleCode(val);
+      const sampleForLang = codeByLanguage.has(val) ? codeByLanguage.get(val) : getSampleCode(val);
       if (typeof editor !== 'undefined' && editor) {
         monaco.editor.setModelLanguage(editor.getModel(), newLangMeta.monaco);
-        const currentVal = editor.getValue().trim();
-        const qStarter = "{{ question.starter_code|escapejs }}".trim();
-        if (!currentVal || Object.values(DEFAULT_SAMPLE_CODES).some(c => c.trim() === currentVal) || (qStarter && currentVal === qStarter)) {
-          editor.setValue(sampleForLang);
-        } else if (starterCodes_global[val]) {
-          editor.setValue(starterCodes_global[val]);
-        }
+        editor.setValue(sampleForLang);
       } else if (textarea_global) {
-        const currentVal = textarea_global.value.trim();
-        const qStarter = "{{ question.starter_code|escapejs }}".trim();
-        if (!currentVal || Object.values(DEFAULT_SAMPLE_CODES).some(c => c.trim() === currentVal) || (qStarter && currentVal === qStarter)) {
-          textarea_global.value = sampleForLang;
-        }
+        textarea_global.value = sampleForLang;
       }
     });
 
@@ -740,16 +773,23 @@ public class Main {
     });
   }
 
-  require.config({ paths: { "vs": "{% static 'vendor/monaco-editor/vs' %}" } });
-  require(["vs/editor/editor.main"], function() {
+  function editorLoadFailed() {
+    const state = document.getElementById('editor-load-state');
+    state.hidden = false;
+    state.textContent = 'The VS Code editor could not load. You can still write, run and submit using the text editor.';
+  }
+  if (typeof require === 'function' && typeof require.config === 'function') {
+    require.config({ paths: { "vs": "{% static 'vendor/monaco-editor/vs' %}" } });
+    require(["vs/editor/editor.main"], function() {
+    try {
     const textarea = document.getElementById("id_code");
     const editorNode = document.getElementById("editor");
     const filenameLabel = document.getElementById("editor-filename");
-    if (filenameLabel) filenameLabel.textContent = langMeta.filename;
+    const activeId = langSelectGlobal ? langSelectGlobal.value : defaultLangId;
+    const activeMeta = { '50': LANGUAGE_META.c, '54': LANGUAGE_META.cpp, '62': LANGUAGE_META.java,
+      '71': LANGUAGE_META.python, '82': LANGUAGE_META.sql }[activeId] || langMeta;
+    if (filenameLabel) filenameLabel.textContent = activeMeta.filename;
     if (textarea && editorNode) {
-      textarea.style.display = "none";
-      const chrome = document.getElementById("editor-chrome-container");
-      if (chrome) chrome.style.display = "flex";
       
       // === Dark theme: VS Code Dark+ ===
       monaco.editor.defineTheme('elab-dark', {
@@ -827,7 +867,8 @@ public class Main {
 
       editor = monaco.editor.create(editorNode, {
         value: initialCode,
-        language: langMeta.monaco,
+        language: activeMeta.monaco,
+        ariaLabel: 'Solution source code',
         theme: _initialMonacoTheme,
         fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace",
         fontSize: 14,
@@ -856,6 +897,9 @@ public class Main {
         matchBrackets: "always",
         padding: { top: 12, bottom: 12 }
       });
+      textarea.style.display = "none";
+      const chrome = document.getElementById("editor-chrome-container");
+      if (chrome) chrome.style.display = "flex";
       editor.onDidChangeModelContent(function() {
         textarea.value = editor.getValue();
       });
@@ -865,12 +909,14 @@ public class Main {
       editor.onMouseDown(function() {
         if (typeof window.enterFocusMode === 'function') window.enterFocusMode();
       });
-    } else {
+    } else if (textarea) {
       textarea.addEventListener('mousedown', function() {
         if (typeof window.enterFocusMode === 'function') window.enterFocusMode();
       });
     }
-  });
+    } catch (_) { editorLoadFailed(); }
+    }, editorLoadFailed);
+  } else { editorLoadFailed(); }
 
   (function() {
     const submitForm = document.querySelector("[data-submit-form]");
@@ -888,6 +934,16 @@ public class Main {
     const testResultsDiv = document.getElementById("test-results");
     const resultsList = document.getElementById("results-list");
     const resultsStatus = document.getElementById("results-status");
+    const workflow = window.ELabWorkflow;
+    const questionId = {{ question.id }};
+    const partId = {{ subquestion.id|default:'null' }};
+    const trackingKey = `elab:submission:{{ user.id }}:${questionId}:${partId || 'main'}`;
+    const tracker = document.getElementById('submission-tracker');
+    const trackerMessage = document.getElementById('submission-tracker-message');
+    const resumeButton = document.getElementById('submission-resume-btn');
+    const resultLink = document.getElementById('submission-result-link');
+    let submissionPoll = null;
+    let trackedSubmissionId = null;
 
     const RADIUS = 52;
     const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -896,14 +952,15 @@ public class Main {
       progressArc.style.strokeDasharray = `0 ${CIRCUMFERENCE}`;
     }
 
-    function setProgressUI(percent) {
+    function setProgressUI(percent, phase) {
       const clamped = Math.max(0, Math.min(100, percent));
       if (submitProgressFill) submitProgressFill.style.width = `${clamped}%`;
       if (progressArc) {
         const offset = CIRCUMFERENCE * (clamped / 100);
         progressArc.style.strokeDasharray = `${offset} ${CIRCUMFERENCE}`;
       }
-      if (progressValue) progressValue.textContent = Math.floor(clamped) + "%";
+      // The bar is a phase indicator, not a fabricated test-completion percentage.
+      if (progressValue) progressValue.textContent = phase || (percent === 100 ? 'Done' : 'Working');
     }
 
     function setStep(name) {
@@ -920,21 +977,33 @@ public class Main {
     function startProgress() {
       submitProgress && submitProgress.classList.add("is-visible");
       progressCircle && progressCircle.classList.add("is-visible");
-      submitButton.disabled = true;
-      runButton.disabled = true;
-      submitButton.classList.add("is-loading");
-      const span = submitButton.querySelector("span");
-      span && (span.textContent = "Submitting…");
+      submitProgress && submitProgress.setAttribute('aria-hidden', 'false');
+      progressCircle && progressCircle.setAttribute('aria-hidden', 'false');
+      updateControls();
     }
 
     function stopProgress() {
       submitProgress && submitProgress.classList.remove("is-visible");
       progressCircle && progressCircle.classList.remove("is-visible");
-      submitButton.disabled = false;
-      runButton.disabled = false;
-      submitButton.classList.remove("is-loading");
-      const span = submitButton.querySelector("span");
-      span && (span.textContent = "Submit");
+      submitProgress && submitProgress.setAttribute('aria-hidden', 'true');
+      progressCircle && progressCircle.setAttribute('aria-hidden', 'true');
+      updateControls();
+    }
+
+    function updateControls() {
+      const busy = isSubmitting || isRunning;
+      if (submitForm) submitForm.setAttribute('aria-busy', busy ? 'true' : 'false');
+      if (submitButton) {
+        submitButton.disabled = busy || !!cooldownInterval;
+        submitButton.classList.toggle('is-loading', busy);
+        const span = submitButton.querySelector('span');
+        if (span) span.textContent = busy ? (isSubmitting ? 'Checking…' : 'Running…') :
+          (cooldownInterval ? `Cooldown (${cooldownRemaining}s)` : 'Submit Solution');
+      }
+      if (runButton) runButton.disabled = busy;
+      if (runCustomBtn) runCustomBtn.disabled = busy;
+      if (resetCodeBtn) resetCodeBtn.disabled = busy;
+      if (langSelectGlobal) langSelectGlobal.disabled = busy;
     }
 
     function getCsrfToken() {
@@ -942,7 +1011,8 @@ public class Main {
       return input ? input.value : "";
     }
 
-    function renderTestResults(tests, isRun) {
+    function renderTestResults(tests, isRun, submission) {
+      tests = Array.isArray(tests) ? tests : [];
       testResultsDiv.style.display = "block";
       resultsList.innerHTML = "";
       document.getElementById("custom-output-section").style.display = "none";
@@ -955,7 +1025,7 @@ public class Main {
           .replace(/>/g, "&gt;");
       }
 
-      let allPassed = true;
+      let allPassed = tests.length > 0;
       tests.forEach((test, index) => {
         const testDiv = document.createElement("div");
         testDiv.className = "test-result-item " + (test.passed ? "passed" : "failed");
@@ -967,11 +1037,11 @@ public class Main {
         // When there is a compiler/runtime error, surface it prominently instead
         // of showing a misleading empty "Your Output" block.
         const statusName = test.status || "";
-        const errorMsg = test.error || "";
+        const errorMsg = String(test.error || "");
         const isError = !test.passed && errorMsg.trim();
         const label = isError
           ? (statusName || "Error")
-          : (isRun ? "Sample Test" : "Test Case");
+          : (isRun ? "Sample Test" : (test.is_sample === true ? "Public Test" : "Hidden Test"));
 
         let innerHtml = `
           <div class="test-result-header">
@@ -989,6 +1059,8 @@ public class Main {
               </div>
             </div>
           `;
+        } else if (!isRun && test.is_sample !== true && !{{ user.is_faculty_like|yesno:'true,false' }}) {
+          innerHtml += '<p class="muted">Hidden test inputs and outputs are private. Use the public examples to debug.</p>';
         } else {
           innerHtml += `
             <div class="test-result-details">
@@ -1014,14 +1086,22 @@ public class Main {
         if (!test.passed) allPassed = false;
       });
 
-      if (isRun && allPassed) {
-        // We always show custom input now (in a tab or alongside), so we don't need to toggle it here based on pass/fail.
-      } else if (isRun) {
-        // Do nothing.
+      if (!tests.length) {
+        const message = document.createElement('p');
+        message.className = 'muted';
+        message.textContent = isRun ? 'No sample results were returned.' : 'No evaluated test results are available. See the submission status.';
+        resultsList.appendChild(message);
       }
-
-      resultsStatus.textContent = allPassed ? "All Test Cases Passed" : "Some Test Cases Failed";
-      resultsStatus.className = "results-status " + (allPassed ? "success" : "error");
+      if (submission && submission.error_output) {
+        const error = document.createElement('pre');
+        error.className = 'detail-code';
+        error.textContent = submission.error_output;
+        resultsList.prepend(error);
+      }
+      const successful = submission ? submission.status === 'accepted' : allPassed;
+      resultsStatus.textContent = submission ? `${workflow.submissionLabel(submission)} · Score ${submission.score}%` :
+        (tests.length ? (allPassed ? 'All Sample Tests Passed' : 'Some Sample Tests Failed') : 'No Sample Results');
+      resultsStatus.className = "results-status " + (successful ? "success" : "error");
       revealResults();
     }
 
@@ -1047,30 +1127,24 @@ public class Main {
 
     let isSubmitting = false;
     let cooldownInterval = null;
+    let cooldownRemaining = 0;
 
     function startCooldown(seconds) {
       if (cooldownInterval) clearInterval(cooldownInterval);
-      submitButton.disabled = true;
-      let remaining = seconds;
-      const span = submitButton.querySelector("span");
-      const originalText = "Submit";
-      if (span) span.textContent = `Cooldown (${remaining}s)`;
-      
+      cooldownRemaining = seconds;
       cooldownInterval = setInterval(function() {
-        remaining--;
-        if (remaining <= 0) {
+        cooldownRemaining--;
+        if (cooldownRemaining <= 0) {
           clearInterval(cooldownInterval);
           cooldownInterval = null;
-          submitButton.disabled = false;
-          if (span) span.textContent = originalText;
-        } else {
-          if (span) span.textContent = `Cooldown (${remaining}s)`;
         }
+        updateControls();
       }, 1000);
+      updateControls();
     }
 
     function runCode() {
-      if (isRunning) {
+      if (isRunning || isSubmitting) {
         showAnimatedNotification({
           type: "warning",
           title: "Execution in Progress",
@@ -1082,19 +1156,18 @@ public class Main {
       testResultsDiv.style.display = "none";
 
       startProgress();
-      setProgressUI(10);
+      setProgressUI(10, 'Running');
       setStep("upload");
       setStatus("Running…", "Testing sample test cases in the sandbox.");
 
       const code = editor ? editor.getValue() : textarea.value;
-      const questionId = {{ question.id }};
       const csrfToken = getCsrfToken();
       const langSelect = document.getElementById("language-select");
-      const languageId = langSelect ? langSelect.value : "{{ question.language_id }}";
+      const languageId = langSelect ? langSelect.value : "{{ selected_language_id }}";
 
       if (!code || code.trim().length < 2) {
-        stopProgress();
         isRunning = false;
+        stopProgress();
         showAnimatedNotification({
           type: "warning",
           title: "Empty Solution",
@@ -1103,40 +1176,29 @@ public class Main {
         return;
       }
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
-
-      fetch("/api/run/", {
+      workflow.requestJSON("/api/run/", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-CSRFToken": csrfToken
         },
-        body: JSON.stringify({ question: questionId, code: code, language_id: languageId }),
-        signal: controller.signal
-      })
-        .then(function(r) {
-          clearTimeout(timeoutId);
-          if (!r.ok) {
-            return r.json().catch(function() { return {}; }).then(function(body) {
-              throw new Error(body.error || ("Run failed with status " + r.status));
-            });
-          }
-          return r.json();
+        body: JSON.stringify(workflow.solutionPayload(questionId, partId, code, languageId)),
+        timeoutMs: 45000,
         })
         .then(function(data) {
+          if (!data || !Array.isArray(data.tests)) throw new workflow.RequestError('No sample test results were returned. Please retry later.');
           stopProgress();
-          renderTestResults(data.tests || [], true);
+          renderTestResults(data.tests, true);
         })
         .catch(function(err) {
-          clearTimeout(timeoutId);
+          if (err.name === 'AbortError') return;
           console.error(err);
           stopProgress();
-          if (err.name === "AbortError") {
+          if (err.name === "TimeoutError") {
             showAnimatedNotification({
               type: "error",
               title: "Run Timed Out",
-              message: "The sandbox execution timed out. Please try again in a moment."
+              message: "The run request timed out. The sandbox may still be finishing; your code remains in the editor."
             });
           } else {
             showAnimatedNotification({
@@ -1148,6 +1210,7 @@ public class Main {
         })
         .finally(function() {
           isRunning = false;
+          stopProgress();
         });
     }
 
@@ -1155,7 +1218,7 @@ public class Main {
     const runCustomLabel = document.getElementById("run-custom-label");
     if (runCustomBtn) {
       runCustomBtn.addEventListener("click", function() {
-        if (isRunning) {
+        if (isRunning || isSubmitting) {
           showAnimatedNotification({
             type: "warning",
             title: "Execution in Progress",
@@ -1178,50 +1241,50 @@ public class Main {
         if (outStatus) { outStatus.textContent = ""; outStatus.style.background = "transparent"; }
 
         const code = editor ? editor.getValue() : textarea.value;
-        const questionId = {{ question.id }};
         const csrfToken = getCsrfToken();
         const langSelect = document.getElementById("language-select");
-        const languageId = langSelect ? langSelect.value : "{{ question.language_id }}";
+        const languageId = langSelect ? langSelect.value : "{{ selected_language_id }}";
         const customInput = document.getElementById("custom-input-textarea").value;
+        if (!code || !code.trim()) {
+          isRunning = false;
+          updateControls();
+          if (runCustomLabel) runCustomLabel.textContent = 'Run with Custom Input';
+          outPre.textContent = 'Write your solution before running it.';
+          return;
+        }
+        updateControls();
 
-        fetch("/api/run/", {
+        workflow.requestJSON("/api/run/", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
-          body: JSON.stringify({ question: questionId, code: code, language_id: languageId, custom_input: customInput })
-        })
-        .then(r => {
-          if (!r.ok) {
-            return r.json().catch(() => ({})).then(body => {
-              throw new Error(body.error || ("Run failed: " + r.status));
-            });
-          }
-          return r.json();
+          body: JSON.stringify(workflow.solutionPayload(questionId, partId, code, languageId, customInput)),
+          timeoutMs: 45000,
         })
         .then(data => {
           if (data.tests && data.tests.length > 0) {
             const res = data.tests[0];
-            const isError = !!(res.error && res.error.trim());
+            const isError = !res.passed || !!(res.error && res.error.trim());
             outPre.textContent = isError ? res.error : (res.actual !== undefined ? res.actual : "(no output)");
             outPre.style.color = isError ? "#ef4444" : "#e2e8f0";
             if (outStatus) {
-              outStatus.textContent = isError ? "Error" : "OK";
+              outStatus.textContent = isError ? (res.status || 'Execution failed') : 'Executed (not graded)';
               outStatus.style.background = isError ? "rgba(239,68,68,0.15)" : "rgba(16,185,129,0.15)";
               outStatus.style.color = isError ? "#ef4444" : "#10b981";
             }
           } else {
-            outPre.textContent = "(no output)";
-            outPre.style.color = "#94a3b8";
+            throw new workflow.RequestError('No execution result was returned. Please retry later.');
           }
         })
         .catch(err => {
+          if (err.name === 'AbortError') return;
           console.error(err);
           outPre.textContent = (err && err.message) || "Failed to run. Please check your code.";
           outPre.style.color = "#ef4444";
         })
         .finally(() => {
           isRunning = false;
-          runCustomBtn.disabled = false;
-          if (runCustomLabel) runCustomLabel.textContent = "Run";
+          updateControls();
+          if (runCustomLabel) runCustomLabel.textContent = "Run with Custom Input";
         });
       });
     }
@@ -1251,7 +1314,7 @@ public class Main {
         resetCodeBtn.textContent = "Reset";
 
         const langSelect = document.getElementById("language-select");
-        const val = langSelect ? langSelect.value : "{{ question.language_id|default:'50' }}";
+        const val = langSelect ? langSelect.value : "{{ selected_language_id }}";
         const sample = getSampleCode(val);
         if (typeof editor !== 'undefined' && editor) {
           editor.setValue(sample);
@@ -1266,70 +1329,81 @@ public class Main {
       });
     }
 
-    function pollSubmission(questionId, onComplete) {
-      let attempts = 0;
-      const maxAttempts = 180;
-      const interval = window.setInterval(function() {
-        attempts++;
-        fetch(`/api/submission-latest/latest/?question_id=${questionId}`, {
-          headers: { "Accept": "application/json" }
-        })
-          .then(function(r) {
-            return r.json();
-          })
-          .then(function(data) {
-            const sub = data.submission;
-            if (!sub) {
-              if (attempts >= maxAttempts) {
-                window.clearInterval(interval);
-                stopProgress();
-                isSubmitting = false;
-                showAnimatedNotification({
-                  type: "warning",
-                  title: "Evaluation Delayed",
-                  message: "Submission evaluation is taking longer than usual. Please refresh in a moment."
-                });
-              }
-              return;
-            }
-            const status = sub.status;
-            const display = sub.status_display || status;
-
-            if (status === "pending" || status === "running") {
-              setStatus(display + "…", "Your code is being evaluated in the Docker sandbox.");
-              setStep(status === "pending" ? "upload" : "run");
-              const fake = Math.min(6 + attempts * 1.5, 92);
-              setProgressUI(fake);
-            } else {
-              window.clearInterval(interval);
-              setProgressUI(100);
-              setStep("finalize");
-              setStatus("Finished", display);
-              onComplete && onComplete(sub);
-            }
-          })
-          .catch(function(err) {
-            console.error("Polling failed", err);
-          });
-
-        if (attempts >= maxAttempts) {
-          window.clearInterval(interval);
-          stopProgress();
-          isSubmitting = false;
-          showAnimatedNotification({
-            type: "warning",
-            title: "Evaluation Queued",
-            message: "Your submission may still be processing in the background — please check your dashboard."
-          });
-        }
-      }, 1000);
+    function showTracker(message, submissionId, canResume) {
+      tracker.hidden = false;
+      trackerMessage.textContent = message;
+      resultLink.hidden = !submissionId;
+      if (submissionId) resultLink.href = `/submissions/${submissionId}/`;
+      resumeButton.hidden = !canResume || !submissionId;
     }
+
+    function finishSubmission(sub) {
+      isSubmitting = false;
+      workflow.forgetId(trackingKey);
+      setProgressUI(100, 'Done');
+      setStep('finalize');
+      stopProgress();
+      const label = workflow.submissionLabel(sub);
+      showTracker(`Submission #${sub.id}: ${label}. Your submitted code is saved.` +
+        (sub.status === 'accepted' && partId ? ' This part passed; other active parts are graded separately.' : ''), sub.id, false);
+      let tests = [];
+      try { tests = JSON.parse(sub.judge_output || '[]'); } catch (_) {}
+      renderTestResults(tests, false, sub);
+      // Refresh existing tiers against this submission; never spend another unlock.
+      refreshHintMetadata().catch(() => {});
+    }
+
+    function pollSubmission(submissionId) {
+      if (submissionPoll) submissionPoll.stop();
+      trackedSubmissionId = submissionId;
+      workflow.saveId(trackingKey, submissionId);
+      isSubmitting = true;
+      startProgress();
+      setProgressUI(15, 'Queued');
+      setStep('upload');
+      setStatus('Checking submission…', `Submission #${submissionId} is saved. Waiting for its current status.`);
+      showTracker(`Checking saved submission #${submissionId}.`, submissionId, false);
+      submissionPoll = workflow.poll({
+        request: signal => workflow.requestJSON(`/api/submissions/${submissionId}/`, { signal, timeoutMs: 10000 }).then(sub => {
+          if (sub && ((sub.question != null && sub.question !== questionId) ||
+              (sub.subquestion !== undefined && sub.subquestion !== partId))) {
+            throw new workflow.RequestError('The returned submission belongs to a different question part. Open the saved result to check it.');
+          }
+          return sub;
+        }),
+        isTerminal: sub => workflow.submissionTerminal(sub, submissionId),
+        intervalMs: 1500,
+        maxDurationMs: 180000,
+        onUpdate: sub => {
+          if (sub.status === 'pending' || sub.status === 'running') {
+            const pending = sub.status === 'pending';
+            setProgressUI(pending ? 20 : 60, pending ? 'Queued' : 'Running');
+            setStep(pending ? 'upload' : 'run');
+            setStatus(pending ? 'Queued…' : 'Running tests…', pending ? 'Waiting for an evaluation worker.' : 'The worker is evaluating this submission.');
+            showTracker(`Submission #${sub.id} is ${pending ? 'queued' : 'being evaluated'}. Your code is saved.`, sub.id, false);
+          }
+        },
+        onComplete: finishSubmission,
+        onRetry: () => showTracker(`Connection interrupted. Retrying the status of submission #${submissionId}, not resubmitting your code.`, submissionId, false),
+        onStop: state => {
+          isSubmitting = false;
+          stopProgress();
+          showTracker((state.error ? state.error.message + ' ' : 'The final result is not available yet. ') +
+            `Checking paused for submission #${submissionId}; this does not cancel its evaluation. Resume checking or open the saved result.`, submissionId, true);
+        },
+      });
+    }
+
+    resumeButton.addEventListener('click', () => {
+      if (trackedSubmissionId && !isRunning && !(submissionPoll && submissionPoll.active)) pollSubmission(trackedSubmissionId);
+    });
+    let submissionRequestEpoch = 0;
 
     if (submitForm && submitButton) {
       submitForm.addEventListener("submit", function(event) {
         event.preventDefault();
 
-        if (isSubmitting) {
+        if (isSubmitting || isRunning) {
           showAnimatedNotification({
             type: "warning",
             title: "Submission in Progress",
@@ -1348,10 +1422,9 @@ public class Main {
         }
 
         const code = editor ? editor.getValue() : textarea.value;
-        const questionId = {{ question.id }};
         const csrfToken = getCsrfToken();
         const langSelect = document.getElementById("language-select");
-        const languageId = langSelect ? langSelect.value : "{{ question.language_id }}";
+        const languageId = langSelect ? langSelect.value : "{{ selected_language_id }}";
 
         if (!code || code.trim().length < 2) {
           showAnimatedNotification({
@@ -1365,98 +1438,44 @@ public class Main {
         isSubmitting = true;
         testResultsDiv.style.display = "none";
         startProgress();
-        setProgressUI(6);
+        setProgressUI(6, 'Saving');
         setStep("upload");
         setStatus("Uploading…", "Your code is being queued for evaluation.");
 
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 30000);
-
-        fetch("/api/submissions/", {
+        const requestEpoch = ++submissionRequestEpoch;
+        let confirmedId = null;
+        workflow.requestJSON("/api/submissions/", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "X-CSRFToken": csrfToken
           },
-          body: JSON.stringify({ question: questionId, code: code, language_id: languageId }),
-          signal: controller.signal
-        })
-          .then(async function(r) {
-            clearTimeout(timeoutId);
-            if (!r.ok) {
-              let errorDetail = "";
-              try {
-                const errJson = await r.json();
-                errorDetail = errJson.detail || JSON.stringify(errJson);
-              } catch(e) {
-                errorDetail = await r.text();
-              }
-              if (r.status === 429) {
-                startCooldown(10);
-                throw new Error("Please wait 10 seconds before submitting again.");
-              }
-              throw new Error(errorDetail || ("Submission failed with status " + r.status));
-            }
-            return r.json();
+          body: JSON.stringify(workflow.solutionPayload(questionId, partId, code, languageId)),
+          timeoutMs: 30000,
           })
           .then(function(data) {
-            setStatus("Running tests…", "Executing hidden test cases in the Docker sandbox.");
-            setStep("run");
-            pollSubmission(questionId, function(sub) {
-              isSubmitting = false;
-              stopProgress();
-              startCooldown(10);
-              let tests = [];
-              try {
-                if (sub.judge_output) {
-                  tests = JSON.parse(sub.judge_output);
-                }
-              } catch(e) {}
-              renderTestResults(tests, false);
-
-              // Friendly guidance toast if submission was unsuccessful
-              if (sub.status !== "accepted") {
-                fetch(`/questions/${questionId}/hints/`, {
-                  headers: { "Accept": "application/json" }
-                })
-                  .then(r => r.json())
-                  .then(hintMeta => {
-                    if (hintMeta && hintMeta.can_unlock_more) {
-                      showAnimatedNotification({
-                        type: "info",
-                        title: "💡 Need guidance?",
-                        message: `You can unlock Hint #${hintMeta.next_hint_number} anytime by clicking 'Unlock Hint' in the AI Tutor panel above.`
-                      });
-                    }
-                  })
-                  .catch(() => {});
-              }
-            });
+            if (requestEpoch !== submissionRequestEpoch) return;
+            if (!data || !Number.isSafeInteger(data.id) || data.id < 1) {
+              throw new workflow.RequestError('The server did not confirm a submission ID. Check your dashboard before submitting again.');
+            }
+            trackedSubmissionId = data.id;
+            confirmedId = data.id;
+            workflow.saveId(trackingKey, data.id);
+            startCooldown(10);
+            if (workflow.submissionTerminal(data, data.id)) finishSubmission(data);
+            else pollSubmission(data.id);
           })
           .catch(function(err) {
-            clearTimeout(timeoutId);
+            if (requestEpoch !== submissionRequestEpoch || err.name === 'AbortError') return;
             console.error(err);
             isSubmitting = false;
             stopProgress();
-            if (err.name === "AbortError") {
-              showAnimatedNotification({
-                type: "error",
-                title: "Submission Timed Out",
-                message: "The submission request timed out. Please check your network and try again."
-              });
-            } else if (err.message && err.message.toLowerCase().includes("10 seconds")) {
-              showAnimatedNotification({
-                type: "warning",
-                title: "Submission Cooldown Active",
-                message: "Please wait 10 seconds before submitting again to prevent server overload."
-              });
-            } else {
-              showAnimatedNotification({
-                type: "error",
-                title: "Submission Failed",
-                message: err.message || "An error occurred while submitting your code."
-              });
-            }
+            if (err.status === 429) startCooldown(err.retryAfter || 10);
+            const uncertain = !confirmedId && (!err.status || err.status >= 500);
+            const message = (err.message || 'The submission request failed.') +
+              (uncertain ? ' We could not confirm whether it was saved. Check your dashboard before resubmitting; your editor code is unchanged.' : ' Your editor code is unchanged.');
+            showTracker(message, confirmedId, !!confirmedId);
+            showAnimatedNotification({ type: err.status === 429 ? 'warning' : 'error', title: 'Submission not confirmed', message });
           });
       });
     }
@@ -1465,7 +1484,24 @@ public class Main {
       runButton.addEventListener("click", runCode);
     }
 
-    window.addEventListener("pageshow", stopProgress);
+    window.addEventListener('pagehide', () => {
+      submissionRequestEpoch++;
+      if (submissionPoll) submissionPoll.stop();
+      isSubmitting = false;
+      isRunning = false;
+      if (cooldownInterval) clearInterval(cooldownInterval);
+      cooldownInterval = null;
+      stopProgress();
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) {
+        const id = workflow.readId(trackingKey);
+        if (id) pollSubmission(id);
+        else stopProgress();
+      }
+    });
+    const pendingId = workflow.readId(trackingKey) || {% if latest_submission.status == 'pending' or latest_submission.status == 'running' %}{{ latest_submission.id }}{% else %}null{% endif %};
+    if (pendingId) pollSubmission(pendingId);
   })();
 
   // =========================================================
@@ -1497,17 +1533,17 @@ public class Main {
 
       if (currentType === "theory") {
         html += `<div class="hint-section-block hint-section-theory">
-          <div class="hint-section-title">🧠 Theoretical Foundations &amp; Principles</div>
+          <div class="hint-section-title">🌱 Observation about this problem</div>
           <div>${formatted}</div>
         </div>`;
       } else if (currentType === "strategy") {
         html += `<div class="hint-section-block hint-section-strategy">
-          <div class="hint-section-title">⚙️ Algorithmic Paradigm &amp; Complexity Theory</div>
+          <div class="hint-section-title">⚙️ Useful approach</div>
           <div>${formatted}</div>
         </div>`;
       } else if (currentType === "fix") {
         html += `<div class="hint-section-block hint-section-fix">
-          <div class="hint-section-title">🔍 Invariant Analysis &amp; Conceptual Diagnostics</div>
+          <div class="hint-section-title">🔍 Implementation &amp; boundary check</div>
           <div>${formatted}</div>
         </div>`;
       } else {
@@ -1553,13 +1589,13 @@ public class Main {
       return {
         title: "⚙️ Hint 2: Key Insight",
         lockedTitle: "Hint #2: Key Insight (Locked)",
-        desc: "A question that points you towards the key property of this problem. No code."
+        desc: "A useful approach for this problem and why it fits. No code."
       };
     } else {
       return {
         title: "🔍 Hint 3: Common Pitfall",
         lockedTitle: "Hint #3: Common Pitfall (Locked)",
-        desc: "The most common mistake for this problem in your language. No code."
+        desc: "A distinct implementation or boundary check for this problem in your language. No code."
       };
     }
   }
@@ -1639,7 +1675,8 @@ public class Main {
     if (isNewlyUnlocked) {
       const latestItem = document.getElementById(`hint-item-${data.hints[data.hints.length - 1].hint_number}`);
       if (latestItem) {
-        latestItem.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        latestItem.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: "nearest" });
       }
     }
   }
@@ -1648,50 +1685,92 @@ public class Main {
   // LLM hint can replace the instant deterministic fallback without reload.
   function currentHintLanguageId() {
     const sel = document.getElementById("language-select");
-    return sel ? sel.value : "{{ question.language_id }}";
+    return sel ? sel.value : "{{ selected_language_id }}";
   }
 
-  let hintPollTimer = null;
-  function pollForLlmHintUpgrade(questionId) {
-    if (!questionId || hintPollTimer) return;
-    // CPU-only generation (up to two 90 s attempts, plus time waiting in the
-    // single-worker LLM queue) can take several minutes, so keep polling while
-    // the job is pending or running, backing off from 3 s to 15 s (~10 min max).
-    const deadline = Date.now() + 10 * 60 * 1000;
-    let delay = 3000;
-    async function tick() {
-      hintPollTimer = null;
-      try {
-        const resp = await fetch(`/questions/${questionId}/hints/status/?language_id=${encodeURIComponent(currentHintLanguageId())}`);
-        if (!resp.ok) throw new Error("status fetch failed");
-        const data = await resp.json();
-        const hasDiagnostic = (data.hints || []).some(h => h.hint_type === "diagnostic");
-        if (!hasDiagnostic) {
-          renderHintsData(data, false);
-          showAnimatedNotification({
-            type: "success",
-            title: "💡 AI Tutor hint updated",
-            message: "A question-tailored hint from the local AI tutor is ready."
-          });
-          return;
-        }
-        // "unavailable": the model failed for now; keep the fallback hint.
-        if (data.hint_generation_status === "unavailable") return;
-      } catch (e) {
-        // Network blip: try again on the next tick.
-      }
-      if (Date.now() >= deadline) return;
-      delay = Math.min(delay * 1.5, 15000);
-      hintPollTimer = setTimeout(tick, delay);
+  let hintPollHandle = null;
+  let hintMetaController = null;
+  let hintContextEpoch = 0;
+  let hintFetchSerial = 0;
+  let hintUnlockBusy = false;
+
+  function hintEndpoint(questionId, suffix, languageId) {
+    const params = new URLSearchParams({ language_id: languageId });
+    {% if subquestion %}params.set('subquestion', '{{ subquestion.id }}');{% endif %}
+    return `/questions/${questionId}/hints/${suffix}?${params}`;
+  }
+
+  function hintState(message, canResume) {
+    const state = document.getElementById('hint-poll-state');
+    const resume = document.getElementById('hint-resume-btn');
+    state.hidden = !message;
+    state.textContent = message;
+    resume.hidden = !canResume;
+  }
+
+  function validateHintData(data) {
+    if (!data || !Array.isArray(data.hints) || !Number.isInteger(data.unlocked_count) ||
+        data.unlocked_count < 0 || data.unlocked_count > 3 || data.max_hints !== 3 ||
+        data.hints.some(h => !h || ![1, 2, 3].includes(h.hint_number) || typeof h.hint_text !== 'string')) {
+      throw new window.ELabWorkflow.RequestError('The server returned unreadable hints. Resume updates to refresh your existing tiers.');
     }
-    hintPollTimer = setTimeout(tick, delay);
+    return data;
+  }
+
+  async function refreshHintMetadata() {
+    if (hintMetaController) hintMetaController.abort();
+    hintMetaController = new AbortController();
+    const serial = ++hintFetchSerial;
+    const epoch = hintContextEpoch;
+    const data = await window.ELabWorkflow.requestJSON(hintEndpoint({{ question.id }}, '', currentHintLanguageId()),
+      { signal: hintMetaController.signal, timeoutMs: 10000 });
+    if (serial !== hintFetchSerial || epoch !== hintContextEpoch) return;
+    validateHintData(data);
+    renderHintsData(data, false);
+    if (data.hints.some(h => h.hint_type === 'diagnostic')) pollForLlmHintUpgrade({{ question.id }});
+    else hintState('', false);
+    return data;
+  }
+
+  function pollForLlmHintUpgrade(questionId) {
+    if (!questionId) return;
+    if (hintPollHandle) hintPollHandle.stop();
+    const epoch = hintContextEpoch;
+    const languageId = currentHintLanguageId();
+    hintState('Your grounded fallback is available now. Checking for a local AI upgrade…', false);
+    hintPollHandle = window.ELabWorkflow.poll({
+      request: signal => window.ELabWorkflow.requestJSON(hintEndpoint(questionId, 'status/', languageId), { signal, timeoutMs: 10000 }),
+      isTerminal: data => {
+        validateHintData(data);
+        if (!['pending', 'generating', 'complete', 'unavailable'].includes(data.hint_generation_status)) {
+          throw new window.ELabWorkflow.RequestError('Unexpected hint generation status. Resume updates to check again.');
+        }
+        return !data.hints.length || data.hint_generation_status === 'complete' || data.hint_generation_status === 'unavailable';
+      },
+      intervalMs: 5000,
+      maxDurationMs: 600000,
+      onUpdate: data => { if (epoch === hintContextEpoch) renderHintsData(data, false); },
+      onComplete: data => {
+        if (epoch !== hintContextEpoch) return;
+        hintState(data.hint_generation_status === 'unavailable' ? 'The local AI is unavailable for now. Keep using the grounded fallback; your unlocks are preserved.' :
+          (data.hints.length ? 'Your local AI hints are ready.' : ''), data.hint_generation_status === 'unavailable');
+      },
+      onRetry: () => hintState('Connection interrupted. Retrying hint status only; no new tier is being unlocked.', false),
+      onStop: state => {
+        if (epoch === hintContextEpoch) hintState((state.error ? state.error.message + ' ' : '') +
+          'Hint updates are paused. Your current hints and unlocks are preserved.', true);
+      },
+    });
   }
 
   function bindUnlockHintButton() {
     const btn = document.getElementById("unlock-hint-btn");
     if (!btn) return;
+    btn.disabled = hintUnlockBusy;
     btn.onclick = async function() {
-      if (btn.disabled) return;
+      if (btn.disabled || hintUnlockBusy) return;
+      hintUnlockBusy = true;
+      const epoch = hintContextEpoch;
       const hintNum = btn.dataset.hintNum || 1;
       const originalHtml = btn.innerHTML;
       btn.disabled = true;
@@ -1709,21 +1788,18 @@ public class Main {
 
         const csrfToken = (typeof getCsrfToken === "function" ? getCsrfToken() : (window.getCsrfToken ? window.getCsrfToken() : (document.querySelector("[name=csrfmiddlewaretoken]") ? document.querySelector("[name=csrfmiddlewaretoken]").value : "")));
         
-        const resp = await fetch(`/questions/${questionId}/hints/unlock/`, {
+        const resData = await window.ELabWorkflow.requestJSON(`/questions/${questionId}/hints/unlock/`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "X-CSRFToken": csrfToken
           },
-          body: JSON.stringify({ language_id: currentHintLanguageId() })
+          body: JSON.stringify({ language_id: currentHintLanguageId(), subquestion: {{ subquestion.id|default:'null' }} }),
+          timeoutMs: 15000,
         });
-
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || "Failed to unlock hint.");
-        }
-
-        const resData = await resp.json();
+        if (epoch !== hintContextEpoch) { await refreshHintMetadata(); return; }
+        if (!resData.success) throw new window.ELabWorkflow.RequestError(resData.error || 'The hint unlock was not confirmed.');
+        validateHintData(resData);
         renderHintsData(resData, true);
         pollForLlmHintUpgrade({{ question.id }});
 
@@ -1733,14 +1809,21 @@ public class Main {
           message: "A nudge in the right direction — no code, no answers."
         });
       } catch (err) {
+        if (err.name === 'AbortError' || epoch !== hintContextEpoch) return;
         console.warn("Hint unlock error:", err);
         showAnimatedNotification({
           type: "error",
           title: "Unlock Notice",
-          message: err.message || "Could not unlock hint. Please try again."
+          message: (err.message || 'The hint unlock was not confirmed.') + ' Refreshing existing tiers before you retry.'
         });
-        btn.disabled = false;
         btn.innerHTML = originalHtml;
+        // A timed-out POST may have succeeded. Read the existing tiers first;
+        // never automatically repeat the unlock request.
+        await refreshHintMetadata().catch(() => hintState('Could not refresh your unlock count. Resume hint updates before unlocking another tier.', true));
+      } finally {
+        hintUnlockBusy = false;
+        const currentButton = document.getElementById('unlock-hint-btn');
+        if (currentButton) currentButton.disabled = false;
       }
     };
   }
@@ -1756,8 +1839,26 @@ public class Main {
       if (el.dataset.hintType === "diagnostic") hasFallbackHint = true;
     });
     bindUnlockHintButton();
+    document.getElementById('hint-resume-btn').addEventListener('click', () => {
+      refreshHintMetadata().catch(err => hintState(err.message, true));
+    });
+    const languageSelect = document.getElementById('language-select');
+    if (languageSelect) languageSelect.addEventListener('change', () => {
+      hintContextEpoch++;
+      if (hintPollHandle) hintPollHandle.stop();
+      hintState('Refreshing your existing hints for this language; no unlocks are spent.', false);
+      refreshHintMetadata().catch(err => { if (err.name !== 'AbortError') hintState(err.message, true); });
+    });
     // A tailored hint may still be generating from before a reload.
     if (hasFallbackHint) pollForLlmHintUpgrade({{ question.id }});
+    window.addEventListener('pagehide', () => {
+      hintContextEpoch++;
+      if (hintPollHandle) hintPollHandle.stop();
+      if (hintMetaController) hintMetaController.abort();
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) refreshHintMetadata().catch(err => hintState(err.message, true));
+    });
   });
 
   // Resizer logic (if present)

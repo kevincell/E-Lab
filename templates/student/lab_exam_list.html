@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Lab Exams{% endblock %}
+{% block content %}
+<section class="toolbar">
+  <div>
+    <h1>Lab Exams</h1>
+    <p class="muted">Timed coding exams from lab-manual questions. When your faculty starts an exam, you can begin anytime while it is running.</p>
+  </div>
+  <div class="actions">
+    <a class="secondary as-link" href="{% url 'dashboard' %}">Dashboard</a>
+  </div>
+</section>
+
+<section class="panel">
+  {% if exam_cards %}
+  <div class="list" style="display:grid; gap:16px;">
+    {% for card in exam_cards %}
+    <div class="row-card" style="display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;">
+      <div>
+        <strong style="font-size:1.05rem;">{{ card.exam.title }}</strong>
+        <div class="muted" style="margin-top:4px;">
+          {{ card.exam.course.name }}{% if card.exam.module %} · {{ card.exam.module.name }}{% endif %}
+          · {{ card.exam.exam_date }} · {{ card.exam.duration_minutes }} min · {{ card.exam.question_count }} question{{ card.exam.question_count|pluralize }}
+        </div>
+        <div style="margin-top:8px;">
+          {% if card.exam.is_running %}
+            <span class="status-badge" style="color:#10b981;">Running now</span>
+            {% if card.exam.remaining_seconds %}<span class="muted"> · time left ~{{ card.exam.remaining_seconds }}s</span>{% endif %}
+          {% elif card.exam.status == 'ended' %}
+            <span class="status-badge" style="color:#94a3b8;">Ended</span>
+          {% elif card.exam.status == 'scheduled' %}
+            <span class="status-badge" style="color:#f59e0b;">Scheduled</span>
+          {% else %}
+            <span class="status-badge" style="color:#94a3b8;">{{ card.exam.get_status_display }}</span>
+          {% endif %}
+          {% if card.attempt %}
+            <span class="muted"> · Attempt started {{ card.attempt.started_at|date:"M d, H:i" }}</span>
+            {% if card.attempt.finished_at %}<span class="muted">(submitted)</span>{% endif %}
+          {% endif %}
+        </div>
+      </div>
+      <div class="actions">
+        {% if card.can_start %}
+          <a class="primary as-link" href="{% url 'student_lab_exam_take' card.exam.id %}">{% if card.attempt %}Continue Exam{% else %}Start Exam{% endif %}</a>
+        {% elif card.attempt %}
+          <a class="secondary as-link" href="{% url 'student_lab_exam_detail' card.exam.id %}">View Exam</a>
+        {% else %}
+          <span class="muted">Not available</span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+    <p class="muted">No lab exams are available right now.</p>
+  {% endif %}
+</section>
+{% endblock %}

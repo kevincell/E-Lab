@@ -338,15 +338,10 @@
     border: 1px solid rgba(240, 173, 78, 0.3) !important;
   }
   [data-theme="dark"] .btn-enter-c {
-    background: linear-gradient(135deg, #e06c75 0%, #f0989e 100%) !important;
-    color: #111111 !important;
     font-weight: 800 !important;
     border: none !important;
-    box-shadow: 0 6px 20px rgba(224, 108, 117, 0.35) !important;
   }
   [data-theme="dark"] .btn-enter-c:hover {
-    background: #f0989e !important;
-    box-shadow: 0 8px 28px rgba(224, 108, 117, 0.55) !important;
     transform: translateY(-3px) scale(1.03) !important;
   }
   [data-theme="dark"] .btn-locked {
@@ -395,6 +390,23 @@
   [data-theme="dark"] .back-link {
     color: #94a3b8 !important;
   }
+
+  [data-theme="dark"] .course-accent-apt {
+    background: linear-gradient(135deg, #e11d48, #be123c) !important;
+    color: #ffffff !important;
+    box-shadow: 0 6px 20px rgba(225, 29, 72, 0.35) !important;
+  }
+  [data-theme="dark"] .course-accent-pt {
+    background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+    color: #ffffff !important;
+    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35) !important;
+  }
+  [data-theme="dark"] .course-accent-default {
+    background: linear-gradient(135deg, #116466, #0d4d4f) !important;
+    color: #ffffff !important;
+    box-shadow: 0 6px 20px rgba(17, 100, 102, 0.35) !important;
+  }
+
 </style>
 
 <div class="journey-container">
@@ -428,18 +440,18 @@
         <p class="course-desc">{{ course.description }}</p>
       </div>
       <div>
-        {% if course.slug == "placement_training" or course.slug == "advanced-technical-placement-training" %}
-        <a href="{% url 'placement_training_overview' %}" class="action-btn btn-enter-c transition-link" style="background: linear-gradient(135deg, {% if course.slug == 'advanced-technical-placement-training' %}#e11d48, #be123c{% else %}#f59e0b, #d97706{% endif %}); color: #ffffff;">
+        {% if course.slug == "placement_training" or course.slug == "technical-placement-training" or course.slug == "advanced-technical-placement-training" or course.slug == "advanced_placement_training" %}
+        <a href="{% url 'placement_training_overview' %}" class="action-btn btn-enter-c transition-link course-accent-{% if course.slug == 'advanced-technical-placement-training' or course.slug == 'advanced_placement_training' %}apt{% else %}pt{% endif %}" style="background: linear-gradient(135deg, {% if course.slug == 'advanced-technical-placement-training' or course.slug == 'advanced_placement_training' %}#e11d48, #be123c{% else %}#f59e0b, #d97706{% endif %}); color: #ffffff;">
           <span>Enter {{ course.name }}</span>
           <span>→</span>
         </a>
         {% elif course.slug == "c-programming" and user.year == 1 %}
-        <a href="{% url 'first_year_instructions' %}?course={{ course.id }}" class="action-btn btn-enter-c transition-link">
+        <a href="{% url 'first_year_instructions' %}?course={{ course.id }}" class="action-btn btn-enter-c transition-link course-accent-default" style="background: linear-gradient(135deg, #116466, #0d4d4f); color: #ffffff;">
           <span>Enter {{ course.name }}</span>
           <span>→</span>
         </a>
         {% else %}
-        <a href="{% url 'dashboard' %}?course={{ course.id }}" class="action-btn btn-enter-c transition-link">
+        <a href="{% url 'dashboard' %}?course={{ course.id }}" class="action-btn btn-enter-c transition-link course-accent-default" style="background: linear-gradient(135deg, #116466, #0d4d4f); color: #ffffff;">
           <span>Enter {{ course.name }}</span>
           <span>→</span>
         </a>

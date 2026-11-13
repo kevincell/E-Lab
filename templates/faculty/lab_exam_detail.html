@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ exam.title }}{% endblock %}
+{% block content %}
+<section class="toolbar">
+  <div>
+    <h1>{{ exam.title }}</h1>
+    <p class="muted">{{ exam.course.name }}{% if exam.module %} · {{ exam.module.name }}{% endif %}</p>
+  </div>
+  <div class="actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <a class="secondary as-link" href="{% url 'faculty_lab_exam_edit' exam.id %}">Edit</a>
+    {% if exam.is_running %}
+      <form method="post" action="{% url 'faculty_lab_exam_end' exam.id %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" class="secondary" onclick="return confirm('End this lab exam now? Students will no longer be able to submit.');">End Exam</button>
+      </form>
+    {% else %}
+      <form method="post" action="{% url 'faculty_lab_exam_start' exam.id %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" class="primary" {% if pool_count < exam.question_count %}disabled title="Not enough lab-manual questions in the pool"{% endif %}>Start Exam</button>
+      </form>
+    {% endif %}
+    <a class="secondary as-link" href="{% url 'faculty_lab_exam_list' %}">Back</a>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="grid two" style="margin-bottom: 24px;">
+    <div class="course-card">
+      <p class="eyebrow">Configuration</p>
+      <dl class="stats">
+        <dt>Scheduled date</dt><dd>{{ exam.exam_date }}</dd>
+        <dt>Duration</dt><dd>{{ exam.duration_minutes }} minutes</dd>
+        <dt>Questions per student</dt><dd>{{ exam.question_count }}</dd>
+        <dt>Lab-manual questions available</dt><dd>{{ pool_count }}</dd>
+      </dl>
+    </div>
+    <div class="course-card">
+      <p class="eyebrow">Status</p>
+      <dl class="stats">
+        <dt>State</dt><dd>{% if exam.is_running %}<span style="color:#10b981;">Running</span>{% elif exam.status == 'ended' %}Ended{% elif exam.status == 'scheduled' %}Scheduled{% else %}{{ exam.get_status_display }}{% endif %}</dd>
+        <dt>Started</dt><dd>{% if exam.started_at %}{{ exam.started_at|date:"M d, Y H:i" }}{% else %}-{% endif %}</dd>
+        <dt>Ends</dt><dd>{% if exam.deadline %}{{ exam.deadline|date:"M d, Y H:i" }}{% else %}-{% endif %}</dd>
+        {% if exam.is_running %}<dt>Time left</dt><dd id="exam-timer" data-remaining="{{ remaining_seconds }}">calculating…</dd>{% endif %}
+      </dl>
+      {% if pool_count < exam.question_count %}
+        <p class="field-error" style="margin-top:12px;">Pool has fewer questions than requested. Add lab-manual questions or lower the question count before starting.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <h2>Student Attempts</h2>
+  <div class="table-wrap" style="margin-top: 12px;">
+    <table class="progress-table">
+      <thead>
+        <tr>
+          <th>Student</th>
+          <th>Started</th>
+          <th>Finished</th>
+          <th>Assigned</th>
+          <th>Solved</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in attempt_rows %}
+        <tr>
+          <td><a href="{% url 'faculty_student_detail' row.attempt.student.id %}" style="color: var(--accent-primary);">{{ row.attempt.student.display_name }}</a> <span class="muted">({{ row.attempt.student.usn|default:row.attempt.student.username }})</span></td>
+          <td>{{ row.attempt.started_at|date:"M d, H:i" }}</td>
+          <td>{% if row.attempt.finished_at %}{{ row.attempt.finished_at|date:"M d, H:i" }}{% else %}{% if row.attempt.is_timed_out %}Timed out{% else %}-{% endif %}{% endif %}</td>
+          <td>{{ row.assigned_count }}</td>
+          <td>{{ row.solved_count }} / {{ row.assigned_count }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="muted">No attempts yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if exam.is_running %}
+<script>
+(function() {
+  var timer = document.getElementById('exam-timer');
+  if (!timer) return;
+  var remaining = parseInt(timer.getAttribute('data-remaining') || '0', 10);
+  var deadline = Date.now() + remaining * 1000;
+  function fmt(sec){ sec=Math.max(0,Math.floor(sec)); var m=Math.floor(sec/60), s=sec%60, h=Math.floor(m/60); m=m%60; return (h>0?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0'); }
+  function tick(){ var left=Math.max(0,Math.round((deadline-Date.now())/1000)); timer.textContent=fmt(left); if(left<=0){ timer.textContent='Ended'; setTimeout(function(){location.reload();},1500); return;} setTimeout(tick,1000);} tick();
+})();
+</script>
+{% endif %}
+{% endblock %}

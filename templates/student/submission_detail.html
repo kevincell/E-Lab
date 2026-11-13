@@ -4,16 +4,16 @@
   <div>
     <p class="eyebrow">{{ submission.question.module.name }}</p>
     <h1>Submission #{{ submission.id }}</h1>
-    <p class="muted">{{ submission.question.title }} · {{ submission.submitted_at }}</p>
+    <p class="muted">{{ submission.question.title }}{% if submission.subquestion %} · {{ submission.subquestion.title }}{% endif %} · {{ submission.submitted_at }}</p>
   </div>
-  <a class="back-button as-link" href="{% url 'question_detail' submission.question.id %}">View Question</a>
+  <a class="back-button as-link" href="{% url 'question_detail' submission.question.id %}{% if submission.subquestion %}?subtype={{ submission.subquestion.type }}{% endif %}">View Question</a>
 </section>
 
 <section class="submission-hero {% if submission.status == 'accepted' %}accepted{% elif submission.status == 'pending' or submission.status == 'running' %}judging{% else %}failed{% endif %}">
   <div>
     <p class="eyebrow">Status</p>
-    <h2 class="panel-title">{{ submission.get_status_display }}</h2>
-    <p class="muted">Score {{ submission.score }}%</p>
+    <h2 class="panel-title" id="submission-live-status">{{ submission.get_status_display }}</h2>
+    <p class="muted">Saved submission #{{ submission.id }} · Score {{ submission.score }}%</p>
   </div>
   <div class="submission-status" style="--score: {{ submission.score }}">
     <span>{{ submission.score }}%</span>
@@ -38,17 +38,59 @@
 {% endif %}
 
 {% if submission.status == "pending" or submission.status == "running" %}
-  <section class="panel judging-panel">
+  <section class="panel judging-panel" id="judging-panel">
     <div>
       <h2>Judging your code</h2>
-      <p class="muted">Running hidden tests inside the Docker sandbox.</p>
+      <p class="muted" id="judging-message" role="status" aria-live="polite">{% if submission.status == 'pending' %}Your code is saved and waiting for an evaluation worker.{% else %}The evaluation worker is running tests for this submission.{% endif %}</p>
+      <button type="button" class="secondary" id="judging-resume-btn" hidden>Resume checking saved submission</button>
     </div>
-    <div class="judge-progress"><span></span></div>
+    <div class="judge-progress" id="judging-animation" aria-hidden="true"><span></span></div>
   </section>
   <script>
-    setTimeout(function() {
-      window.location.reload();
-    }, 2500);
+    (function() {
+      const workflow = window.ELabWorkflow;
+      const submissionId = {{ submission.id }};
+      const message = document.getElementById('judging-message');
+      const resume = document.getElementById('judging-resume-btn');
+      const animation = document.getElementById('judging-animation');
+      const panel = document.getElementById('judging-panel');
+      let handle = null;
+      let reloading = false;
+      function check() {
+        if (handle) handle.stop();
+        resume.hidden = true;
+        animation.hidden = false;
+        panel.setAttribute('aria-busy', 'true');
+        message.textContent = 'Checking the status of saved submission #' + submissionId + '…';
+        handle = workflow.poll({
+          request: signal => workflow.requestJSON(`/api/submissions/${submissionId}/`, { signal, timeoutMs: 10000 }),
+          isTerminal: sub => workflow.submissionTerminal(sub, submissionId),
+          intervalMs: 2500,
+          maxDurationMs: 180000,
+          onUpdate: sub => {
+            document.getElementById('submission-live-status').textContent = workflow.submissionLabel(sub);
+            message.textContent = sub.status === 'pending' ? 'Your code is saved and waiting for an evaluation worker.' :
+              (sub.status === 'running' ? 'The worker is evaluating this submission.' : 'The result is ready. Loading the final details…');
+          },
+          onComplete: () => {
+            // One refresh after a confirmed terminal state, never a reload loop.
+            if (!reloading) { reloading = true; window.location.reload(); }
+          },
+          onRetry: () => { message.textContent = 'Connection interrupted. Retrying status only; your code is not being resubmitted.'; },
+          onStop: state => {
+            panel.setAttribute('aria-busy', 'false');
+            animation.hidden = true;
+            resume.hidden = false;
+            message.textContent = (state.error ? state.error.message + ' ' : 'Evaluation is taking longer than expected. ') +
+              'Automatic checking is paused, not cancelled. Your submitted code is saved; resume to check its result.';
+          },
+        });
+      }
+      resume.addEventListener('click', check);
+      window.addEventListener('pagehide', () => { if (handle) handle.stop(); });
+      window.addEventListener('pageshow', event => { if (event.persisted) check(); });
+      check();
+    })();
   </script>
 {% endif %}
 
@@ -56,7 +98,7 @@
   {% if submission.status == "accepted" %}
     <a class="primary as-link" href="{% url 'module_level_detail' submission.question.module.id submission.question.difficulty %}">Back to Questions</a>
   {% endif %}
-  <a class="secondary as-link" href="{% url 'question_detail' submission.question.id %}">Try Again</a>
+   <a class="secondary as-link" href="{% url 'question_detail' submission.question.id %}{% if submission.subquestion %}?subtype={{ submission.subquestion.type }}{% endif %}">Try Again</a>
   {% if user.is_faculty_like and submission.status != "accepted" %}
     <form action="{% url 'manual_accept_submission' submission.id %}" method="post">
       {% csrf_token %}
@@ -82,17 +124,17 @@
         </div>
         <p class="muted" style="margin: 4px 0 0; font-size: 13px;">
           {% if latest_hint.hint_number == 1 %}
-            Tier 1: Core theoretical foundations, mathematical definitions, and problem domain boundary principles
+            Tier 1: A concrete observation about this problem
           {% elif latest_hint.hint_number == 2 %}
-            Tier 2: Algorithmic paradigm theory, asymptotic complexity models, and conceptual logic flow
+            Tier 2: A useful approach and why it fits
           {% else %}
-            Tier 3: Invariant analysis, boundary edge-case theory, and conceptual verification
+            Tier 3: A distinct implementation or boundary check
           {% endif %}
         </p>
       </div>
     </div>
     {% if hints_data.unlocked_count > 1 %}
-      <button type="button" class="secondary" id="toggle-all-hints-btn" style="font-size: 12px; padding: 6px 14px; min-height: 32px;">
+      <button type="button" class="secondary" id="toggle-all-hints-btn" aria-expanded="false" aria-controls="all-hints-drawer" style="font-size: 12px; padding: 6px 14px; min-height: 32px;">
         View All ({{ hints_data.unlocked_count }}) Hints
       </button>
     {% endif %}
@@ -127,7 +169,7 @@
           ⭐ All {{ hints_data.max_hints }} unique hints unlocked for this question.
         {% endif %}
       </span>
-      <a class="primary as-link hint-action-btn" href="{% url 'question_detail' submission.question.id %}">
+      <a class="primary as-link hint-action-btn" href="{% url 'question_detail' submission.question.id %}{% if submission.subquestion %}?subtype={{ submission.subquestion.type }}{% endif %}">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
         <span>Try Again With This Hint</span>
       </a>
@@ -183,15 +225,15 @@
     }
 
     lines.forEach(line => {
-      if (line.startsWith("🧠") || /^(core\s*)?theor/i.test(line)) {
+      if (line.startsWith("🧠")) {
         flush();
         currentType = "theory";
         currentContent.push(line.replace(/^(🧠\s*)?((core\s*)?theoretical\s*foundations|theory\s*(&\s*concept)?\s*(\([^)]*\))?:?)?\s*/i, ""));
-      } else if (line.startsWith("🎯") || line.startsWith("⚙️") || line.startsWith("🛠️") || /^(algorithmic\s*)?paradigm|strategy|blueprint|logic/i.test(line)) {
+      } else if (line.startsWith("🎯") || line.startsWith("⚙️") || line.startsWith("🛠️")) {
         flush();
         currentType = "strategy";
         currentContent.push(line.replace(/^(🎯|⚙️|🛠️\s*)?((algorithmic\s*)?(paradigm|blueprint)|(conceptual\s*)?logic\s*flow|(recommended\s*)?strategy\s*(\([^)]*\))?:?)?\s*/i, ""));
-      } else if (line.startsWith("🔍") || line.startsWith("⚠️") || /^(invariant|error|conceptual\s*pitfall)/i.test(line)) {
+      } else if (line.startsWith("🔍") || line.startsWith("⚠️")) {
         flush();
         currentType = "fix";
         currentContent.push(line.replace(/^(🔍|⚠️\s*)?((invariant\s*(&\s*correctness)?\s*theory)|(conceptual\s*)?pitfalls?|(error\s*)?(localization|diagnosis)|actionable\s*fix\s*(direction)?\s*(\([^)]*\))?:?)?\s*/i, ""));
@@ -210,6 +252,7 @@
       toggleBtn.addEventListener("click", function() {
         const isHidden = drawer.style.display === "none";
         drawer.style.display = isHidden ? "block" : "none";
+        toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
         toggleBtn.textContent = isHidden ? "Hide Previous Hints" : "View All ({{ hints_data.unlocked_count }}) Hints";
       });
     }
@@ -266,8 +309,8 @@
       </div>
       <h2 class="panel-title">Output</h2>
     </div>
-    {% if submission.judge_output %}
-      {{ submission.judge_output|json_script:"judge-output-data" }}
+    {% if judge_output %}
+      {{ judge_output|json_script:"judge-output-data" }}
       <div id="rich-output-container"></div>
       <script>
         try {
@@ -286,12 +329,16 @@
               .replace(/>/g, "&gt;");
           }
 
+          if (!tests.length) {
+            container.textContent = "No test results are available yet.";
+          } else {
+
           let passedCount = 0;
           tests.forEach(t => { if(t.passed) passedCount++; });
           const allPassed = passedCount === tests.length;
 
           let html = `<div style="margin-bottom: 20px; padding: 12px; border-radius: 8px; background: ${allPassed ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)'}; color: ${allPassed ? '#22c55e' : '#ef4444'}; font-weight: 600;">
-            ${allPassed ? '✅ Success!' : '❌ Failed'} &middot; ${passedCount} out of ${tests.length} test cases passed.
+            ${allPassed ? '✅ Tests passed' : '❌ Tests failed'} &middot; ${passedCount} out of ${tests.length} evaluated test cases passed.
           </div>`;
 
           tests.forEach((test, i) => {
@@ -299,7 +346,8 @@
             const icon = test.passed ? '✓' : '✗';
             const errorMsg = (test.error || "").trim();
             const isError = !test.passed && errorMsg;
-            const title = isError ? (esc(test.status) || "Error") : `Test Case ${i + 1}`;
+            const isPublic = test.is_sample === true || {{ user.is_faculty_like|yesno:"true,false" }};
+            const title = isError ? (esc(test.status) || "Error") : `${isPublic ? 'Public' : 'Hidden'} Test Case ${i + 1}`;
 
             let body;
             if (isError) {
@@ -309,6 +357,8 @@
                 <div><strong style="color: #ef4444; font-size: 13px;">${esc(test.status) || "Error"}</strong>
                   <pre style="margin: 4px 0 0; padding: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); border-radius: 4px; font-size: 13px; color: #ef4444; white-space: pre-wrap; word-break: break-word;">${esc(errorMsg)}</pre>
                 </div>`;
+            } else if (!isPublic) {
+              body = '<p class="muted">Hidden test inputs and outputs are private. Use the public examples to debug your approach.</p>';
             } else {
               body = `
                 <div><strong style="color: #cbd5e1; font-size: 13px;">Input</strong><pre style="margin: 4px 0 0; padding: 10px; background: rgba(0,0,0,0.2); border-radius: 4px; font-size: 13px;">${esc(test.stdin || '-')}</pre></div>
@@ -328,19 +378,17 @@
             `;
           });
           container.innerHTML = html;
+          }
         } catch(e) {
-          // Fallback if not JSON
-          let fallback = document.getElementById("judge-output-data").textContent;
-          try { fallback = JSON.parse(fallback); } catch(ex) {}
-          document.getElementById("rich-output-container").innerHTML = `<pre>${escapeHtml(typeof fallback === 'string' ? fallback : JSON.stringify(fallback))}</pre>`;
+          document.getElementById("rich-output-container").textContent = "Test results could not be displayed. Your submitted code is saved.";
         }
       </script>
     {% else %}
       <p class="muted">No output captured yet.</p>
     {% endif %}
-    {% if submission.error_output %}
+    {% if error_output %}
       <h3 style="margin-top: 24px; color: #ef4444;">Error</h3>
-      <pre style="color: #ef4444; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3);">{{ submission.error_output }}</pre>
+      <pre style="color: #ef4444; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3);">{{ error_output }}</pre>
     {% endif %}
   </article>
 </section>

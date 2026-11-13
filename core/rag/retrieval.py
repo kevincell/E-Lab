@@ -18,6 +18,7 @@ from pathlib import Path
 import requests
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 
 from ..models import RagChunk, RagDocument
 from .chunking import chunk_markdown
@@ -46,19 +47,28 @@ def embed(texts, kind="document"):
     try:
         resp = requests.post(EMBED_URL, json=payload, timeout=EMBED_TIMEOUT)
         resp.raise_for_status()
-        vectors = resp.json().get("embeddings")
+        data = resp.json()
+        vectors = data.get("embeddings") if isinstance(data, dict) else None
     except (requests.RequestException, ValueError) as exc:
         raise RetrievalError(f"embedding service unavailable: {exc}") from exc
-    if not vectors or len(vectors) != len(texts):
+    if not isinstance(vectors, list) or len(vectors) != len(texts) or not vectors or not all(
+        valid_vector(vec) and len(vec) == len(vectors[0]) for vec in vectors
+    ):
         raise RetrievalError("embedding service returned an unexpected payload")
     return vectors
 
 
+def valid_vector(vector):
+    return isinstance(vector, list) and 0 < len(vector) <= 16384 and all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in vector
+    ) and any(vector) and math.isfinite(math.hypot(*vector))
+
+
 def cosine(a, b):
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    return dot / (na * nb) if na and nb else 0.0
+    if not valid_vector(a) or not valid_vector(b) or len(a) != len(b):
+        return 0.0
+    na, nb = math.hypot(*a), math.hypot(*b)
+    return sum((x / na) * (y / nb) for x, y in zip(a, b))
 
 
 def _embed_input(chunk_heading, text):
@@ -80,6 +90,8 @@ def upsert_document(source, path, title, topic, text, uploaded_by=None):
     """Create/refresh a document and its chunks (embeddings are filled by embed_pending)."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     doc = RagDocument.objects.filter(source=source, path=path).first()
+    if doc and source == RagDocument.Source.UPLOAD and doc.uploaded_by_id != getattr(uploaded_by, "pk", None):
+        raise RetrievalError("Study material belongs to another faculty member")
     if doc and doc.content_hash == digest:
         return doc, False
     chunks = chunk_markdown(text, title=title)
@@ -131,7 +143,13 @@ def ensure_corpus_indexed(corpus_dir=CORPUS_DIR):
 
 
 def stale_chunks():
-    return RagChunk.objects.exclude(embed_model=EMBED_MODEL, embed_version=EMBED_VERSION) | RagChunk.objects.filter(embedding__isnull=True)
+    invalid = [c.pk for c in RagChunk.objects.filter(embed_model=EMBED_MODEL, embed_version=EMBED_VERSION)
+               .only("pk", "embedding", "embed_dim")
+               if not valid_vector(c.embedding) or c.embed_dim != len(c.embedding)]
+    return RagChunk.objects.filter(
+        ~Q(embed_model=EMBED_MODEL, embed_version=EMBED_VERSION)
+        | Q(pk__in=invalid)
+    )
 
 
 def embed_pending(batch_size=32, document=None, progress=None):
@@ -163,7 +181,11 @@ _STOP = set("a an the of to in for and or with on by is are be from that this it
 
 
 def _tokens(text):
-    return [t for t in _WORD.findall(text.lower()) if t not in _STOP and len(t) > 1]
+    aliases = {"bst": "binary search tree", "bfs": "breadth first graph search", "dfs": "depth first graph search",
+               "dp": "dynamic programming", "oop": "object oriented programming"}
+    words = _WORD.findall(text.lower())
+    expanded = [part for word in words for part in aliases.get(word, word).split()]
+    return [t.rstrip("s") if len(t) > 3 else t for t in expanded if t not in _STOP and len(t) > 1]
 
 
 def _lexical_scores(query, chunks):
@@ -186,7 +208,7 @@ def _lexical_scores(query, chunks):
     return [s / top for s in scores]
 
 
-def search(query, k=4, document_ids=None, topic=None, mode="hybrid"):
+def search(query, k=4, document_ids=None, topic=None, mode="hybrid", source_owner_id=None):
     """
     Return up to k distinct chunks for `query`. Uses hybrid semantic + keyword
     ranking over chunks embedded with the current model; while the index isn't
@@ -194,32 +216,42 @@ def search(query, k=4, document_ids=None, topic=None, mode="hybrid"):
     keywords alone, so the source material is still used. Raises
     RetrievalError only if there is no source material or nothing matches.
     """
+    if mode not in ("hybrid", "semantic", "lexical") or not isinstance(k, int) or k < 1:
+        raise ValueError("Invalid retrieval mode or result count")
     qs = RagChunk.objects.select_related("document")
-    if document_ids:
-        qs = qs.filter(document_id__in=document_ids)
+    # Default means bundled notes, never another faculty member's private upload.
+    if document_ids is not None:
+        allowed = Q(document__source=RagDocument.Source.CORPUS)
+        if source_owner_id is not None:
+            allowed |= Q(document__source=RagDocument.Source.UPLOAD, document__uploaded_by_id=source_owner_id)
+        qs = qs.filter(allowed, document_id__in=document_ids)
+    else:
+        qs = qs.filter(document__source=RagDocument.Source.CORPUS)
     if topic:
         topic_qs = qs.filter(document__topic__icontains=topic.lower())
         if topic_qs.exists():
             qs = topic_qs
-    current = qs.filter(embed_model=EMBED_MODEL, embed_version=EMBED_VERSION)
-    chunks = [c for c in current if c.embedding]
+    chunks = list(qs)
     if not chunks:
-        chunks = list(qs)
+        raise RetrievalError(
+            "No accessible source material is indexed yet. Run: python manage.py rag_index (or upload study notes)."
+        )
+    current = {c.pk for c in chunks if c.embed_model == EMBED_MODEL and c.embed_version == EMBED_VERSION
+               and valid_vector(c.embedding) and c.embed_dim == len(c.embedding)}
+    if not current:
         mode = "lexical"
-        if not chunks:
-            raise RetrievalError(
-                "No source material is indexed yet. Run: python manage.py rag_index (or upload study notes)."
-            )
     qvec = None
     if mode in ("hybrid", "semantic"):
         try:
             qvec = embed([query], kind="query")[0]
         except RetrievalError:
             mode = "lexical"  # embedding service down: keyword ranking still finds the right notes
-    lexical = _lexical_scores(query, chunks) if mode in ("hybrid", "lexical") else [0.0] * len(chunks)
-    semantic = [cosine(qvec, c.embedding) for c in chunks] if qvec is not None else [0.0] * len(chunks)
+    # Lexical candidates stay in the pool during a partial embedding pass.
+    lexical = _lexical_scores(query, chunks)
+    semantic = [cosine(qvec, c.embedding) if c.pk in current else 0.0 for c in chunks] if qvec is not None else [0.0] * len(chunks)
     if mode == "hybrid":
-        scores = [SEMANTIC_WEIGHT * s + (1 - SEMANTIC_WEIGHT) * l for s, l in zip(semantic, lexical)]
+        scores = [SEMANTIC_WEIGHT * s + (1 - SEMANTIC_WEIGHT) * l if c.pk in current and len(c.embedding) == len(qvec)
+                  else l for c, s, l in zip(chunks, semantic, lexical)]
     else:
         scores = semantic if mode == "semantic" else lexical
     ranked = sorted(zip(scores, chunks), key=lambda x: x[0], reverse=True)
@@ -230,7 +262,9 @@ def search(query, k=4, document_ids=None, topic=None, mode="hybrid"):
             break
         if chunk.content_hash in hashes:
             continue
-        if mode != "lexical" and any(cosine(chunk.embedding, p.embedding) >= NEAR_DUPLICATE for _, p in picked):
+        if mode != "lexical" and chunk.pk in current and any(
+            p.pk in current and cosine(chunk.embedding, p.embedding) >= NEAR_DUPLICATE for _, p in picked
+        ):
             continue
         picked.append((score, chunk))
         hashes.add(chunk.content_hash)

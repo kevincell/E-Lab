@@ -272,7 +272,7 @@ class Attendance(models.Model):
 class ModuleQuestionAssignment(models.Model):
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="module_assignments")
     module = models.ForeignKey(Module, on_delete=models.CASCADE, related_name="question_assignments")
-    difficulty = models.CharField(max_length=16, choices=Question.Difficulty.choices, default=Question.Difficulty.EASY)
+    difficulty = models.CharField(max_length=16, choices=[*Question.Difficulty.choices, ("all", "All questions")], default=Question.Difficulty.EASY)
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
@@ -611,13 +611,27 @@ class QuizAttempt(models.Model):
             return round(delta.total_seconds() / 60)
         return 0
 
+    # Grace window for late submits (network delay / timer auto-submit landing just after deadline).
+    QUIZ_SUBMIT_GRACE_SECONDS = 60
+
+    @property
+    def deadline(self):
+        if not self.quiz.duration_minutes:
+            return None
+        from datetime import timedelta
+
+        return self.started_at + timedelta(minutes=self.quiz.duration_minutes)
+
     @property
     def is_timed_out(self):
-        if not self.finished_at and self.quiz.duration_minutes:
-            from datetime import timedelta
-            deadline = self.started_at + timedelta(minutes=self.quiz.duration_minutes)
-            return timezone.now() > deadline
-        return False
+        if self.finished_at:
+            return False
+        deadline = self.deadline
+        if not deadline:
+            return False
+        from datetime import timedelta
+
+        return timezone.now() > deadline + timedelta(seconds=self.QUIZ_SUBMIT_GRACE_SECONDS)
 
 
 class StudentQuestionHint(models.Model):
@@ -652,8 +666,9 @@ class StudentQuestionHint(models.Model):
         help_text="local_llm or diagnostic",
     )
     language = models.CharField(
-        max_length=16, blank=True, default="", help_text="Language the hint was written for (c, cpp, python, java)."
+        max_length=16, blank=True, default="", help_text="Language the hint was written for (c, cpp, python, java, sql)."
     )
+    context_key = models.CharField(max_length=255, blank=True, default="")
     unlocked_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -823,6 +838,7 @@ class GeneratedHintSet(models.Model):
     language = models.CharField(max_length=16)
     difficulty = models.CharField(max_length=16)
     code_hash = models.CharField(max_length=16, default="-")
+    question_fingerprint = models.CharField(max_length=64, blank=True, default="")
     prompt_version = models.PositiveSmallIntegerField(default=1)
     model_name = models.CharField(max_length=80)
     hints = models.JSONField()
@@ -831,7 +847,7 @@ class GeneratedHintSet(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["question", "language", "difficulty", "code_hash", "prompt_version"],
+                fields=["question", "language", "difficulty", "code_hash", "prompt_version", "model_name", "question_fingerprint"],
                 name="uniq_hint_set",
             )
         ]
@@ -921,3 +937,148 @@ class GenerationJob(models.Model):
 
     def __str__(self):
         return f"Job {self.pk} ({self.status})"
+
+
+class LabExam(models.Model):
+    """A timed coding lab exam built from randomized lab-manual questions."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SCHEDULED = "scheduled", "Scheduled"
+        RUNNING = "running", "Running"
+        ENDED = "ended", "Ended"
+
+    title = models.CharField(max_length=200)
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="lab_exams"
+    )
+    module = models.ForeignKey(
+        Module, on_delete=models.SET_NULL, related_name="lab_exams",
+        null=True, blank=True,
+        help_text="Optional: restrict the question pool to this module.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="created_lab_exams",
+    )
+    exam_date = models.DateField(help_text="Day the exam is scheduled for.")
+    duration_minutes = models.PositiveIntegerField(default=60)
+    question_count = models.PositiveIntegerField(default=3)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    started_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-exam_date", "-created_at"]
+
+    def __str__(self):
+        return self.title
+
+    def available_pool(self):
+        qs = Question.objects.filter(
+            module__course=self.course, is_active=True,
+        )
+        if self.module_id:
+            qs = qs.filter(module=self.module)
+        return qs
+
+    @property
+    def deadline(self):
+        if self.started_at and self.duration_minutes:
+            return self.started_at + timezone.timedelta(minutes=self.duration_minutes)
+        return None
+
+    @property
+    def is_running(self):
+        if self.status != self.Status.RUNNING or not self.started_at:
+            return False
+        if self.ended_at:
+            return False
+        deadline = self.deadline
+        if deadline and timezone.now() > deadline:
+            return False
+        return True
+
+    @property
+    def is_open_for_students(self):
+        # Open when faculty has started it, within the time limit, on/after exam day context.
+        return self.is_running
+
+    @property
+    def remaining_seconds(self):
+        deadline = self.deadline
+        if not deadline:
+            return None
+        return max(0, int((deadline - timezone.now()).total_seconds()))
+
+
+class LabExamAttempt(models.Model):
+    """A student's attempt at a lab exam with a randomized set of questions."""
+
+    exam = models.ForeignKey(LabExam, on_delete=models.CASCADE, related_name="attempts")
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="lab_exam_attempts",
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+        unique_together = [("exam", "student")]
+
+    def __str__(self):
+        return f"{self.student} — {self.exam}"
+
+    @property
+    def deadline(self):
+        if self.exam.duration_minutes:
+            return self.started_at + timezone.timedelta(minutes=self.exam.duration_minutes)
+        return None
+
+    @property
+    def is_timed_out(self):
+        if self.finished_at:
+            return False
+        deadline = self.deadline
+        if not deadline:
+            return False
+        return timezone.now() > deadline + timezone.timedelta(seconds=60)
+
+    @property
+    def is_active(self):
+        if self.finished_at or self.is_timed_out:
+            return False
+        return self.exam.is_open_for_students
+
+    @property
+    def remaining_seconds(self):
+        deadline = self.deadline
+        if not deadline:
+            return None
+        return max(0, int((deadline - timezone.now()).total_seconds()))
+
+    @property
+    def solved_count(self):
+        qids = list(self.assigned_questions.values_list("question_id", flat=True))
+        if not qids:
+            return 0
+        return Submission.objects.filter(
+            student=self.student, question_id__in=qids, status=Submission.Status.ACCEPTED
+        ).values("question_id").distinct().count()
+
+
+class LabExamQuestion(models.Model):
+    """A coding question assigned to a student's lab exam attempt."""
+
+    attempt = models.ForeignKey(LabExamAttempt, on_delete=models.CASCADE, related_name="assigned_questions")
+    question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="lab_exam_assignments")
+    order = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ["order", "id"]
+        unique_together = [("attempt", "question")]
+
+    def __str__(self):
+        return f"{self.attempt} — Q{self.order}: {self.question_id}"

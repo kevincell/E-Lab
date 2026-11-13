@@ -6,6 +6,9 @@ from .models import (
     PointsLedger,
     ProctoringEvent,
     AssignedQuestion,
+    LabExam,
+    LabExamAttempt,
+    LabExamQuestion,
     Attendance,
     Certificate,
     CertificateRequest,
@@ -223,3 +226,23 @@ class GeneratedHintSetAdmin(admin.ModelAdmin):
         from django.core.cache import cache
         from . import llm_hints
         cache.set(llm_hints.cache_key(obj.question, obj.language, obj.code_hash), obj.hints, llm_hints.CACHE_TTL)
+
+
+@admin.register(LabExam)
+class LabExamAdmin(admin.ModelAdmin):
+    list_display = ("title", "course", "module", "exam_date", "duration_minutes", "question_count", "status", "started_at")
+    list_filter = ("status", "course", "exam_date")
+    search_fields = ("title",)
+
+
+@admin.register(LabExamAttempt)
+class LabExamAttemptAdmin(admin.ModelAdmin):
+    list_display = ("exam", "student", "started_at", "finished_at")
+    list_filter = ("exam",)
+    search_fields = ("student__username", "student__usn", "exam__title")
+
+
+@admin.register(LabExamQuestion)
+class LabExamQuestionAdmin(admin.ModelAdmin):
+    list_display = ("attempt", "question", "order")
+    list_filter = ("attempt__exam",)

@@ -1,0 +1,1469 @@
+{
+ "category": "dbms_sql",
+ "modules": [
+  {
+   "module": "Module 1: SQL Basics",
+   "module_order": 1,
+   "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+   "description": "Retrieve and filter data with SELECT, WHERE, ORDER BY, LIMIT and simple expressions.",
+   "questions": [
+    {
+     "title": "List All Students",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve all columns for every student, ordered by `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "1|Asha|CSE|88|2\n2|Bala|ECE|72|1\n3|Chinmay|CSE|91|3\n4|Divya|MECH|65|2\n5|Eshan|CSE|78|1\n6|Farah|ECE|84|3\n7|Gopi|MECH|55|1\n8|Hema|CSE|95|4\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "1|Ivan|IT|60|1\n2|Jaya|IT|92|2\n3|Kiran|CSE|70|2\n4|Leela|ECE|70|3\n5|Mohan|CSE|40|1\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "1|AlA|CSE|100|2\n2|anna|CSE|100|3\n3|Bea|ECE|80|1\n4|ida|IT|80|4\n5|Zed|MECH|60|2\n6|uma|CSE||3\n7|Dana|ECE|70|2\n8|mira|CSE|90|1\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-01",
+     "slug": "dbms-m1-list-all-students",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Student Names Only",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve only the `name` of every student, ordered by `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Asha\nBala\nChinmay\nDivya\nEshan\nFarah\nGopi\nHema\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Ivan\nJaya\nKiran\nLeela\nMohan\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA\nanna\nBea\nida\nZed\numa\nDana\nmira\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-02",
+     "slug": "dbms-m1-student-names-only",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "High Scorers",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve the `id` and `name` of students with `marks` greater than 80, ordered by `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "1|Asha\n3|Chinmay\n6|Farah\n8|Hema\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "2|Jaya\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "1|AlA\n2|anna\n8|mira\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-03",
+     "slug": "dbms-m1-high-scorers",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Students in CSE Department",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `name` and `marks` of students in the `CSE` department, ordered by `marks` descending, then `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Hema|95\nChinmay|91\nAsha|88\nEshan|78\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Kiran|70\nMohan|40\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA|100\nanna|100\nmira|90\numa|\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-04",
+     "slug": "dbms-m1-students-in-cse-department",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Top Three by Marks",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `name` and `marks` of the top 3 students by `marks` (highest first). Break ties by `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Hema|95\nChinmay|91\nAsha|88\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Jaya|92\nKiran|70\nLeela|70\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA|100\nanna|100\nmira|90\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-05",
+     "slug": "dbms-m1-top-three-by-marks",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Distinct Departments",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nList all distinct department names, ordered alphabetically.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "CSE\nECE\nMECH\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "CSE\nECE\nIT\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "CSE\nECE\nIT\nMECH\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-06",
+     "slug": "dbms-m1-distinct-departments",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Students in Year Range",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `name` and `year` of students whose `year` is between 2 and 3 inclusive, ordered by `year` ascending, then `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": true,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Asha|2\nDivya|2\nChinmay|3\nFarah|3\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Jaya|2\nKiran|2\nLeela|3\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA|2\nDana|2\nZed|2\nanna|3\numa|3\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-07",
+     "slug": "dbms-m1-students-in-year-range",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Name Pattern Match",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `id` and `name` of students whose name ends with the letter `a` (lowercase), ordered by `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "1|Asha\n2|Bala\n4|Divya\n8|Hema\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "2|Jaya\n4|Leela\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "2|anna\n3|Bea\n4|ida\n6|uma\n7|Dana\n8|mira\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-08",
+     "slug": "dbms-m1-name-pattern-match",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Marks Outside Passing Band",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `name` and `marks` of students whose `marks` are NOT between 70 and 90 inclusive, ordered by `marks` ascending, then `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Gopi|55\nDivya|65\nChinmay|91\nHema|95\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Mohan|40\nIvan|60\nJaya|92\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "Zed|60\nAlA|100\nanna|100\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-09",
+     "slug": "dbms-m1-marks-outside-passing-band",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Department Membership Filter",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve `name` and `dept` of students in `CSE` or `ECE`, ordered by `dept` ascending, then `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Asha|CSE\nChinmay|CSE\nEshan|CSE\nHema|CSE\nBala|ECE\nFarah|ECE\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Kiran|CSE\nMohan|CSE\nLeela|ECE\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA|CSE\nanna|CSE\nmira|CSE\numa|CSE\nBea|ECE\nDana|ECE\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-10",
+     "slug": "dbms-m1-department-membership-filter",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Second Highest Marks",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nRetrieve the second distinct highest non-NULL `marks` value (a single column named `marks`). If fewer than two distinct non-NULL values exist, return no rows.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "91\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "70\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "90\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-11",
+     "slug": "dbms-m1-second-highest-marks",
+     "csv_level": 1,
+     "language_id": 82
+    },
+    {
+     "title": "Computed Grade Label",
+     "topic": "SQL Basics: SELECT, WHERE, ORDER BY",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);\n```\n\n### Task\nFor every student return `name` and a `grade` column: `A` if marks >= 85, `B` if marks >= 70, else `C`. Order by `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Asha','CSE',88,2),\n  (2,'Bala','ECE',72,1),\n  (3,'Chinmay','CSE',91,3),\n  (4,'Divya','MECH',65,2),\n  (5,'Eshan','CSE',78,1),\n  (6,'Farah','ECE',84,3),\n  (7,'Gopi','MECH',55,1),\n  (8,'Hema','CSE',95,4);",
+       "expected_output": "Asha|A\nBala|B\nChinmay|A\nDivya|C\nEshan|B\nFarah|B\nGopi|C\nHema|A\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'Ivan','IT',60,1),\n  (2,'Jaya','IT',92,2),\n  (3,'Kiran','CSE',70,2),\n  (4,'Leela','ECE',70,3),\n  (5,'Mohan','CSE',40,1);",
+       "expected_output": "Ivan|C\nJaya|A\nKiran|B\nLeela|B\nMohan|C\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\nINSERT INTO students VALUES\n  (1,'AlA','CSE',100,2),\n  (2,'anna','CSE',100,3),\n  (3,'Bea','ECE',80,1),\n  (4,'ida','IT',80,4),\n  (5,'Zed','MECH',60,2),\n  (6,'uma','CSE',NULL,3),\n  (7,'Dana','ECE',70,2),\n  (8,'mira','CSE',90,1);",
+       "expected_output": "AlA|A\nanna|A\nBea|B\nida|B\nZed|C\numa|C\nDana|B\nmira|A\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE students (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  marks INTEGER,\n  year INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M1-12",
+     "slug": "dbms-m1-computed-grade-label",
+     "csv_level": 1,
+     "language_id": 82
+    }
+   ]
+  },
+  {
+   "module": "Module 2: Aggregations & Grouping",
+   "module_order": 2,
+   "topic": "Aggregations, GROUP BY, HAVING",
+   "description": "Summarise data with aggregate functions, GROUP BY and HAVING.",
+   "questions": [
+    {
+     "title": "Count Employees",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nReturn the total number of employees as a single column named `total`.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "7\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "4\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "7\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "0\n",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-01",
+     "slug": "dbms-m2-count-employees",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Maximum Salary",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nReturn the highest salary in the company as `max_salary`.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "90000\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "80000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "90000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "\n",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-02",
+     "slug": "dbms-m2-maximum-salary",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Average Salary Overall",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nReturn the average salary of all employees as `avg_salary`. Use SQLite's AVG directly without rounding or integer conversion; AVG ignores NULL salaries.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "62857.142857142855\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "57500.0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "50000.0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "\n",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-03",
+     "slug": "dbms-m2-average-salary-overall",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Employees Per Department",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nList each `dept` and the number of employees in it as `emp_count`, ordered by `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "HR|2\nIT|3\nSales|2\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "HR|1\nIT|2\nSales|1\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "HR|2\nIT|3\nSales|2\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-04",
+     "slug": "dbms-m2-employees-per-department",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Total Salary by Department",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nList each `dept` and its total salary as `total_salary`, ordered by `total_salary` descending, then `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "IT|230000\nHR|105000\nSales|105000\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "IT|160000\nHR|40000\nSales|30000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "IT|210000\nSales|100000\nHR|40000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-05",
+     "slug": "dbms-m2-total-salary-by-department",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Departments With More Than One Employee",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nList departments having more than 1 employee as `dept` and `emp_count`, ordered by `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "HR|2\nIT|3\nSales|2\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "IT|2\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "HR|2\nIT|3\nSales|2\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-06",
+     "slug": "dbms-m2-departments-with-more-than-one-employee",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Departments With High Average Salary",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nList departments whose average salary is greater than 60000 as `dept`, ordered by `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": true,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "IT\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "IT\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "IT\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-07",
+     "slug": "dbms-m2-departments-with-high-average-salary",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Min and Max Salary Per Department",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nFor each department return `dept`, `min_salary`, and `max_salary`, ordered by `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "HR|50000|55000\nIT|70000|90000\nSales|45000|60000\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "HR|40000|40000\nIT|80000|80000\nSales|30000|30000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "HR|20000|20000\nIT|30000|90000\nSales|50000|50000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-08",
+     "slug": "dbms-m2-min-and-max-salary-per-department",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Salary Sum in IT",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nReturn the total salary paid to the `IT` department as `it_total`.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "230000\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "160000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "210000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "\n",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-09",
+     "slug": "dbms-m2-salary-sum-in-it",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Departments Ordered by Headcount",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nReturn `dept` and `emp_count` for all departments, ordered by `emp_count` descending, then `dept` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "IT|3\nHR|2\nSales|2\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "IT|2\nHR|1\nSales|1\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "IT|3\nHR|2\nSales|2\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-10",
+     "slug": "dbms-m2-departments-ordered-by-headcount",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Average of Qualifying Department Salaries",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nCompute the average of per-department average salaries, considering only departments whose average salary is >= 50000. Return it as `avg_of_dept_avgs`.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "60555.555555555562\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "80000.0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "60000.0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "\n",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-11",
+     "slug": "dbms-m2-average-of-qualifying-department-salaries",
+     "csv_level": 2,
+     "language_id": 82
+    },
+    {
+     "title": "Highest Paid Employee Per Department",
+     "topic": "Aggregations, GROUP BY, HAVING",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);\n```\n\n### Task\nFor each department, return `dept`, `name`, and `salary` of the employee(s) earning the maximum salary in that department. Order by `dept` ascending, then `name` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Arun','HR',50000,NULL),\n  (2,'Bhavya','IT',70000,1),\n  (3,'Charu','IT',90000,1),\n  (4,'Deepak','Sales',60000,1),\n  (5,'Elena','HR',55000,1),\n  (6,'Faisal','Sales',45000,4),\n  (7,'Geeta','IT',70000,3);",
+       "expected_output": "HR|Elena|55000\nIT|Charu|90000\nSales|Deepak|60000\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Mira','HR',40000,NULL),\n  (2,'Nikhil','IT',80000,1),\n  (3,'Omar','IT',80000,1),\n  (4,'Pooja','Sales',30000,1);",
+       "expected_output": "HR|Mira|40000\nIT|Nikhil|80000\nIT|Omar|80000\nSales|Pooja|30000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\nINSERT INTO employees VALUES\n  (1,'Lia','HR',20000,NULL),\n  (2,'Ada','IT',90000,1),\n  (3,'Bea','IT',90000,2),\n  (4,'Cal','IT',30000,2),\n  (5,'Dee','Sales',50000,1),\n  (6,'Eon','Sales',50000,5),\n  (7,'Fox','HR',20000,1);",
+       "expected_output": "HR|Fox|20000\nHR|Lia|20000\nIT|Ada|90000\nIT|Bea|90000\nSales|Dee|50000\nSales|Eon|50000\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE employees (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  dept TEXT,\n  salary INTEGER,\n  manager_id INTEGER\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M2-12",
+     "slug": "dbms-m2-highest-paid-employee-per-department",
+     "csv_level": 2,
+     "language_id": 82
+    }
+   ]
+  },
+  {
+   "module": "Module 3: Joins & Subqueries",
+   "module_order": 3,
+   "topic": "JOINs and Subqueries",
+   "description": "Combine tables and write nested queries for richer results.",
+   "questions": [
+    {
+     "title": "Customer Orders (Inner Join)",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nList `customers.name` and `orders.amount` for every order, ordered by `orders.id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|250\nAnita|300\nBharat|500\nChetan|150\nBharat|200\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|100\nRavi|100\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|100\nAlex|300\nAlex|500\nAlex|700\nNoor|400\nMina|0\nAlex|\nAlex|200\nLuz|700\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-01",
+     "slug": "dbms-m3-customer-orders-inner-join",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "All Customers With Optional Orders",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nList every customer name and their order amount (NULL/empty when none), using a LEFT JOIN. Order by `customers.id` ascending, then `orders.id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|250\nAnita|300\nBharat|500\nBharat|200\nChetan|150\nDia|\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|100\nRavi|100\nSara|\nTara|\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|100\nAlex|300\nAlex|200\nAlex|500\nAlex|700\nAlex|\nNoor|400\nZara|\nMina|0\nLuz|700\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-02",
+     "slug": "dbms-m3-all-customers-with-optional-orders",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Total Spent Per Customer",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nFor each customer return `name` and total amount spent as `total_spent` across all their orders. Customers with no orders should appear with NULL total. Order by `name` ascending, then customer `id` ascending. Treat same-named customers as separate customers.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|550\nBharat|700\nChetan|150\nDia|\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|200\nSara|\nTara|\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|600\nAlex|1200\nLuz|700\nMina|0\nNoor|400\nZara|\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-03",
+     "slug": "dbms-m3-total-spent-per-customer",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Customers Who Placed Orders",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn the distinct names of customers who have placed at least one order, ordered by name ascending. Use a subquery or IN.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita\nBharat\nChetan\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex\nLuz\nMina\nNoor\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-04",
+     "slug": "dbms-m3-customers-who-placed-orders",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Customers With No Orders",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn the names of customers who have not placed any orders, ordered by name ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Dia\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Sara\nTara\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Zara\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-05",
+     "slug": "dbms-m3-customers-with-no-orders",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Paid Order Totals by Customer",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nFor each customer who has at least one `PAID` order, return `name` and the sum of their PAID order amounts as `paid_total`, ordered by `paid_total` descending, then `name` ascending, then customer `id` ascending. Group customers by id, not by name alone.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|550\nBharat|200\nChetan|150\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|200\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|700\nLuz|700\nAlex|400\nNoor|400\nMina|0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-06",
+     "slug": "dbms-m3-paid-order-totals-by-customer",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Orders Above Customer Average",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn `orders.id` and `orders.amount` for orders whose amount is strictly greater than the average amount of that same customer's orders, across all statuses. Ignore NULL amounts when computing an average and exclude orders with NULL customer_id. Order by `orders.id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": true,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "102|300\n103|500\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "102|300\n104|700\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-07",
+     "slug": "dbms-m3-orders-above-customer-average",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "City With Highest Total Paid Amount",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nFind the `city` (or cities, if tied) with the highest total PAID order amount. Return `city` and `total_paid`, ordered by `city` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Chennai|550\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Pune|200\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "East|1100\nWest|1100\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-08",
+     "slug": "dbms-m3-city-with-highest-total-paid-amount",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Customer Order Counts Including Zero",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn each customer's `name` and their number of orders as `order_count` (including customers with zero). Order by `order_count` descending, then `name` ascending, then customer `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|2\nBharat|2\nChetan|1\nDia|0\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|2\nSara|0\nTara|0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|3\nAlex|3\nLuz|1\nMina|1\nNoor|1\nZara|0\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-09",
+     "slug": "dbms-m3-customer-order-counts-including-zero",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Customers Spending More Than 400",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "medium",
+     "level_range": "Medium",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn names of customers whose total spending across all orders is strictly greater than 400, ordered by name ascending, then customer id ascending. Evaluate each customer's total separately even when names repeat.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita\nBharat\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex\nAlex\nLuz\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-10",
+     "slug": "dbms-m3-customers-spending-more-than-400",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Latest Order Per Customer",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "hard",
+     "level_range": "Hard",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nFor each customer who has at least one order, return `name` and the `amount` of their order with the highest `orders.id`. Order by `name` ascending, then customer `id` ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Anita|300\nBharat|200\nChetan|150\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "Ravi|100\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex|200\nAlex|\nLuz|700\nMina|0\nNoor|400\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-11",
+     "slug": "dbms-m3-latest-order-per-customer",
+     "csv_level": 3,
+     "language_id": 82
+    },
+    {
+     "title": "Pending Order Customers",
+     "topic": "JOINs and Subqueries",
+     "difficulty": "easy",
+     "level_range": "Easy",
+     "description": "### Database Schema\n```sql\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');\n```\n\n### Task\nReturn distinct customer names who have at least one order with status `PENDING`, ordered by name ascending.",
+     "starter_code": "-- Write your query here\n",
+     "time_limit": 2.0,
+     "memory_limit_kb": 128000,
+     "max_score": 1,
+     "is_active": true,
+     "is_mandatory": false,
+     "allow_multiple_languages": false,
+     "test_cases": [
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Anita','Chennai'),\n  (2,'Bharat','Delhi'),\n  (3,'Chetan','Mumbai'),\n  (4,'Dia','Chennai');\nINSERT INTO orders VALUES\n  (101,1,250,'PAID'),\n  (102,1,300,'PAID'),\n  (103,2,500,'PENDING'),\n  (104,3,150,'PAID'),\n  (105,2,200,'PAID');",
+       "expected_output": "Bharat\n",
+       "is_sample": true
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Ravi','Pune'),\n  (2,'Sara','Pune'),\n  (3,'Tara','Goa');\nINSERT INTO orders VALUES\n  (201,1,100,'PAID'),\n  (202,1,100,'PAID');",
+       "expected_output": "",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\nINSERT INTO customers VALUES\n  (1,'Alex','East'), (2,'Alex','West'), (3,'Noor','West'),\n  (4,'Zara','East'), (5,'Mina','North'), (6,'Luz','East');\nINSERT INTO orders VALUES\n  (101,1,100,'PAID'), (102,1,300,'PAID'),\n  (103,2,500,'PENDING'), (104,2,700,'PAID'), (105,3,400,'PAID'),\n  (106,NULL,999,'PAID'), (107,5,0,'PAID'), (108,2,NULL,'PAID'),\n  (109,1,200,'PENDING'), (110,6,700,'PAID');",
+       "expected_output": "Alex\n",
+       "is_sample": false
+      },
+      {
+       "input": "CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT,\n  city TEXT\n);\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER,\n  amount INTEGER,\n  status TEXT\n);\n",
+       "expected_output": "",
+       "is_sample": false
+      }
+     ],
+     "question_id": "DBMS-M3-12",
+     "slug": "dbms-m3-pending-order-customers",
+     "csv_level": 3,
+     "language_id": 82
+    }
+   ]
+  }
+ ]
+}

@@ -140,7 +140,8 @@ class HintSystemTests(TestCase):
         data = response.json()
         self.assertEqual(data["unlocked_count"], 1)
         self.assertEqual(data["hints"][0]["hint_number"], 1)
-        self.assertEqual(data["hints"][0]["hint_text"], "Check boundary constraints.")
+        self.assertNotEqual(data["hints"][0]["hint_text"], "Check boundary constraints.")
+        self.assertIn(self.question.title, data["hints"][0]["hint_text"])
 
     @patch("core.hint_service.enqueue_hint_generation")
     def test_unlock_question_hint_api(self, _mock_enqueue):
@@ -156,7 +157,7 @@ class HintSystemTests(TestCase):
         self.client.force_login(self.student)
 
         # Unlock Hint 1
-        res1 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]))
+        res1 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]), data="{}", content_type="application/json")
         self.assertEqual(res1.status_code, 200)
         d1 = res1.json()
         self.assertTrue(d1["success"])
@@ -165,21 +166,21 @@ class HintSystemTests(TestCase):
         self.assertTrue(d1["can_unlock_more"])
 
         # Unlock Hint 2
-        res2 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]))
+        res2 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]), data="{}", content_type="application/json")
         self.assertEqual(res2.status_code, 200)
         d2 = res2.json()
         self.assertEqual(d2["unlocked_count"], 2)
         self.assertEqual(d2["unlocked_hint"]["hint_number"], 2)
 
         # Unlock Hint 3
-        res3 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]))
+        res3 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]), data="{}", content_type="application/json")
         self.assertEqual(res3.status_code, 200)
         d3 = res3.json()
         self.assertEqual(d3["unlocked_count"], 3)
         self.assertFalse(d3["can_unlock_more"])
 
         # Attempt 4th unlock -> should return 400
-        res4 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]))
+        res4 = self.client.post(reverse("unlock_question_hint_api", args=[self.question.id]), data="{}", content_type="application/json")
         self.assertEqual(res4.status_code, 400)
         d4 = res4.json()
         self.assertFalse(d4["success"])
@@ -224,8 +225,8 @@ class LlmHintTaskTests(TestCase):
     # a model failure doesn't crash or poison the cache.
     LLM_JSON = (
         '{"hints": [{"level": 1, "text": "Think about what you need to remember about numbers you have already seen."},'
-        ' {"level": 2, "text": "A structure with fast lookup by value would let you avoid a second scan."},'
-        ' {"level": 3, "text": "Check each number against what is still needed before storing it, so you never pair it with itself."}]}'
+        ' {"level": 2, "text": "A value-based lookup structure could help you find a partner without scanning all earlier numbers again."},'
+        ' {"level": 3, "text": "Equal numbers can occur at different indices; check that two occurrences support your pair rather than one reused element."}]}'
     )
 
     def test_llm_task_caches_llm_text_and_upgrades_rows(self):
@@ -281,7 +282,7 @@ class PregenerateCacheTests(TestCase):
         # One job per student language; a second call while in flight queues nothing.
         self.assertEqual(apply_async.call_count, 4)
         self.assertEqual(set(results), {"c", "cpp", "python", "java"})
-        self.assertTrue(all(state == "in-progress" for state in again.values()))
+        self.assertTrue(all(state == "generating" for state in again.values()))
         for language in results:
             self.assertIsNone(cache.get(llm_hints.cache_key(self.question, language)))
 
@@ -299,7 +300,7 @@ class DiagnosticHintGroundingTests(TestCase):
             description="Check if a string is a palindrome.", difficulty=Question.Difficulty.EASY,
         )
 
-    def test_wrong_answer_hint_references_failing_test(self):
+    def test_legacy_failing_test_contents_remain_private(self):
         from .hint_service import _generate_diagnostic_hint_for_question
         from .models import Submission
         sub = Submission.objects.create(
@@ -308,8 +309,8 @@ class DiagnosticHintGroundingTests(TestCase):
             judge_output='[{"passed": false, "stdin": "abba", "expected": "yes", "actual": "no"}]',
         )
         hint = _generate_diagnostic_hint_for_question(self.question, 1, sub)
-        self.assertIn("abba", hint)
-        self.assertIn("Your first failing test", hint)
+        self.assertNotIn("abba", hint)
+        self.assertIn("private", hint)
 
 
 class DbmsProgressTests(TestCase):

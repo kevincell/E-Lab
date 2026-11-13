@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ exam.title }}{% endblock %}
+{% block content %}
+<section class="toolbar">
+  <div>
+    <h1>{{ exam.title }}</h1>
+    <p class="muted">{{ exam.course.name }}{% if exam.module %} · {{ exam.module.name }}{% endif %} · {{ exam.duration_minutes }} minutes · {{ assigned|length }} question{{ assigned|length|pluralize }}</p>
+    <p class="muted">
+      {% if exam.is_running and attempt.is_active %}
+        <span id="exam-timer" role="timer" aria-live="polite" data-remaining="{{ remaining_seconds }}">Time left: calculating…</span>
+      {% elif attempt.finished_at %}
+        Submitted {{ attempt.finished_at|date:"M d, Y H:i" }}.
+      {% elif exam.status == 'ended' or not attempt.is_active %}
+        Exam time has ended.
+      {% else %}
+        Status: {{ exam.get_status_display }}.
+      {% endif %}
+    </p>
+  </div>
+  <div class="actions">
+    <a class="secondary as-link" href="{% url 'student_lab_exam_list' %}">All Lab Exams</a>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="section-heading">
+    <h2>Your Questions</h2>
+    <p class="muted">Questions are randomized from the lab-manual pool. Solve each in the editor and submit as usual. Progress: {{ solved_count }}/{{ assigned|length }} accepted.</p>
+  </div>
+  {% if assigned %}
+  <div class="list" style="display:grid; gap:12px;">
+    {% for aq in assigned %}
+    <div class="row-card" style="display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;">
+      <div>
+        <strong>Q{{ aq.order }}. {{ aq.question.title }}</strong>
+        <div class="muted">{{ aq.question.module.name }} · {{ aq.question.get_difficulty_display }}</div>
+      </div>
+      <div class="actions" style="align-items:center; gap:10px;">
+        {% if aq.solved %}
+          <span class="status-badge" style="color:#10b981;">Accepted</span>
+        {% else %}
+          <span class="status-badge" style="color:#94a3b8;">Not accepted yet</span>
+        {% endif %}
+        {% if attempt.is_active and exam.is_running %}
+          <a class="primary as-link" href="{% url 'question_detail' aq.question.id %}">Open</a>
+        {% else %}
+          <a class="secondary as-link" href="{% url 'question_detail' aq.question.id %}">View</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+    <p class="muted">No questions were assigned for this attempt.</p>
+  {% endif %}
+
+  {% if attempt.is_active and exam.is_running %}
+  <form method="post" action="{% url 'student_lab_exam_finish' exam.id %}" style="margin-top:24px;" onsubmit="return confirm('Finish this lab exam now? You can no longer submit after finishing.');">
+    {% csrf_token %}
+    <button type="submit" class="secondary">Finish Exam</button>
+    <span class="muted" style="margin-left:8px;">Ends your attempt early (submissions already made are kept).</span>
+  </form>
+  {% endif %}
+</section>
+
+{% if exam.is_running and attempt.is_active %}
+<script>
+(function() {
+  var timer = document.getElementById('exam-timer');
+  if (!timer) return;
+  var remaining = parseInt(timer.getAttribute('data-remaining') || '0', 10);
+  var deadline = Date.now() + remaining * 1000;
+  function fmt(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    var h = Math.floor(m / 60); m = m % 60;
+    return (h > 0 ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(s).padStart(2,'0');
+  }
+  function tick() {
+    var left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+    timer.textContent = 'Time left: ' + fmt(left);
+    if (left <= 0) {
+      timer.textContent = 'Time is up. This exam has ended.';
+      setTimeout(function(){ window.location.reload(); }, 1500);
+      return;
+    }
+    setTimeout(tick, 1000);
+  }
+  tick();
+})();
+</script>
+{% endif %}
+{% endblock %}

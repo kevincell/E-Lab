@@ -127,7 +127,7 @@ class HintGatingTests(_Base):
 
     @patch("core.hint_service.enqueue_hint_generation")
     def test_unlock_unassigned_question_rejected(self, enqueue):
-        r = self.client.post(f"/questions/{self.hard.id}/hints/unlock/")
+        r = self.client.post(f"/questions/{self.hard.id}/hints/unlock/", data="{}", content_type="application/json")
         self.assertEqual(r.status_code, 403)
         enqueue.assert_not_called()
 

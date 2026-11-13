@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{% if exam %}Edit Lab Exam{% else %}New Lab Exam{% endif %}{% endblock %}
+{% block content %}
+<section class="toolbar">
+  <div>
+    <h1>{% if exam %}Edit Lab Exam{% else %}Create Lab Exam{% endif %}</h1>
+    <p class="muted">Configure a timed coding exam. Questions are randomized per student from the lab-manual question pool of the selected course/module.</p>
+  </div>
+  <div class="actions">
+    <a class="secondary as-link" href="{% url 'faculty_lab_exam_list' %}">Back to Lab Exams</a>
+  </div>
+</section>
+
+<section class="panel">
+  <form method="post" class="stack" style="max-width: 720px;">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      <div class="field-error">{{ form.non_field_errors }}</div>
+    {% endif %}
+    {% for field in form %}
+      <label>
+        <span>{{ field.label }}</span>
+        {{ field }}
+        {% if field.help_text %}<small class="muted">{{ field.help_text }}</small>{% endif %}
+        {% if field.errors %}<div class="field-error">{{ field.errors.0 }}</div>{% endif %}
+      </label>
+    {% endfor %}
+    {% if pool_count is not None %}
+      <p class="muted">Current active lab-manual question pool for this exam: <strong>{{ pool_count }}</strong>.</p>
+    {% endif %}
+    <div class="actions" style="margin-top: 8px;">
+      <button type="submit" class="primary">Save Lab Exam</button>
+      <a class="secondary as-link" href="{% url 'faculty_lab_exam_list' %}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
-from .models import GenerationJob, Module, Question, RagChunk, RagDocument, User
+from .models import GenerationJob, Module, Question, RagChunk, RagDocument, TestCase as QuestionTest, User
 from .rag import generate, retrieval
 from .rag.chunking import TARGET_CHARS, chunk_markdown
 
@@ -213,14 +213,13 @@ class GenerationPipelineTests(TestCase):
         self.assertEqual(result["accepted"], [])
         self.assertTrue(all(r["stage"] == "execution" for r in result["rejected"]))
 
-    def test_wrong_hidden_output_is_corrected_from_execution(self, _e):
+    def test_even_one_wrong_hidden_output_is_rejected_not_corrected(self, _e):
         cand = good_candidate(self.ref)
         cand["tests"][4]["expected_output"] = "YES"  # hidden test, model guessed wrong (']' is unbalanced)
-        result = self.run_pipeline([cand])
-        self.assertEqual(len(result["accepted"]), 1)
-        q = result["accepted"][0]
-        self.assertEqual(q["tests"][4]["expected_output"], "NO")
-        self.assertEqual(q["validation"]["hidden_outputs_corrected"], 1)
+        result = self.run_pipeline([cand, cand])
+        self.assertEqual(result["accepted"], [])
+        self.assertTrue(all(r["stage"] == "execution" for r in result["rejected"]))
+        self.assertEqual(cand["tests"][4]["expected_output"], "YES")
 
     def test_mostly_wrong_hidden_outputs_rejected(self, _e):
         cand = good_candidate(self.ref)
@@ -228,7 +227,7 @@ class GenerationPipelineTests(TestCase):
             t["expected_output"] = "MAYBE"
         result = self.run_pipeline([cand, cand])
         self.assertEqual(result["accepted"], [])
-        self.assertIn("disagreed", result["rejected"][0]["detail"])
+        self.assertIn("test 3", result["rejected"][0]["detail"])
 
     def test_retry_sends_compact_feedback_not_previous_answer(self, _e):
         bad = good_candidate("D999C9")
@@ -315,7 +314,7 @@ class GenerationPipelineTests(TestCase):
 
         def runner(*args, **kwargs):
             calls.append(1)
-            if len(calls) > 6:  # first question's 5 tests + starter compile succeed
+            if len(calls) > 10:  # reference and unfinished starter each run all 5 tests
                 raise OSError("docker went away")
             return python_runner(*args, **kwargs)
 
@@ -399,7 +398,45 @@ class AgentApiTests(TestCase):
         Module.objects.create(name="Owned", course=mine)
         self.assertEqual(self.generate().status_code, 400)  # self.module isn't in a managed course
 
+    def test_job_payload_exposes_failed_checkpoints_and_real_validation_reports(self):
+        job = self._done_job()
+        job.status = GenerationJob.Status.FAILED
+        job.result["checkpoints"] = [dict(good_candidate("D1C0"), language="python", validation={
+            "generation_s": 4.2,
+            "execution_check": "reference/test consistency; independent faculty review required",
+            "starter_check": "runs on every test and does not pass the complete suite",
+            "citation_check": "all citations grounded", "grounding_terms": ["brackets"],
+            "language_check": "python", "difficulty_check": {"consistent": True, "estimate": "easy"},
+            "hidden_outputs_corrected": False,
+        })]
+        job.result["rejected"] = [{"stage": "execution", "detail": "reference mismatch"}]
+        job.save()
+        payload = self.client.get(f"/api/faculty-agent/jobs/{job.pk}/").json()
+        self.assertEqual(payload["status"], "failed")
+        self.assertEqual(len(payload["checkpoints"]), 1)
+        self.assertIn("independent faculty review required", json.dumps(payload))
+        self.assertIn("reference mismatch", json.dumps(payload))
+
+    def test_partial_checkpoint_does_not_break_the_job_payload(self):
+        # A crashed worker can leave a checkpoint with only the fields validated
+        # so far. The endpoint must still answer so the UI can show it.
+        job = self._done_job()
+        job.status = GenerationJob.Status.FAILED
+        job.error = "Generation did not finish."
+        job.result["checkpoints"] = [{"title": "Partial task", "validation": {"language_check": "python"}}]
+        job.result["rejected"] = [{"stage": "execution", "detail": "reference mismatch"}]
+        job.save()
+        response = self.client.get(f"/api/faculty-agent/jobs/{job.pk}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        checkpoint = response.json()["checkpoints"][0]
+        self.assertEqual(checkpoint["title"], "Partial task")
+        self.assertEqual(checkpoint["description"], "")
+        self.assertEqual(checkpoint["test_cases"], [])
+        self.assertEqual(checkpoint["validation"]["language_check"], "python")
+
     def test_module_first_job_saves_into_its_own_module(self):
+        self.module.category = "python_programming"
+        self.module.save()
         other = Module.objects.create(name="Other")
         job = self._done_job()
         job.params.update(module_id=self.module.pk, module_name=self.module.name)
@@ -490,3 +527,233 @@ class AgentApiTests(TestCase):
     def test_broken_generate_page_redirects(self):
         r = self.client.get("/faculty/questions/generate/")
         self.assertEqual(r.status_code, 302)
+
+    @patch("core.views.generate_questions_task.delay", side_effect=RuntimeError("private queue credentials"))
+    def test_queue_failure_is_terminal_and_has_a_safe_error(self, _queue):
+        r = self.generate(topic="stack")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn("credentials", r.content.decode())
+        job = GenerationJob.objects.get(created_by=self.fac)
+        self.assertEqual(job.status, GenerationJob.Status.FAILED)
+        self.assertIsNotNone(job.finished_at)
+
+    @patch("core.views.embed_document_task.delay", side_effect=RuntimeError("queue down"))
+    def test_upload_remains_usable_when_embedding_queue_is_down(self, _queue):
+        f = SimpleUploadedFile("notes.md", STACK_DOC.encode(), content_type="text/markdown")
+        r = self.client.post("/api/faculty-agent/upload/", data={"file": f, "topic": "stack"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["embedding_status"], "unavailable")
+        hits = retrieval.search("brackets", document_ids=[r.json()["document_id"]], source_owner_id=self.fac.pk)
+        self.assertTrue(hits)
+
+    def test_negative_save_index_rejected(self):
+        job = self._done_job()
+        r = self.client.post("/api/faculty-agent/add-question/", data=json.dumps(
+            {"job_id": job.pk, "index": -1, "module_id": self.module.pk}), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(Question.objects.exists())
+
+    def test_save_rolls_back_question_tests_and_marker_together(self):
+        job = self._done_job()
+        create = QuestionTest.objects.create
+        calls = []
+
+        def fail_second(**kwargs):
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("private database credentials")
+            return create(**kwargs)
+
+        with patch("core.views.TestCase.objects.create", side_effect=fail_second):
+            r = self.client.post("/api/faculty-agent/add-question/", data=json.dumps(
+                {"job_id": job.pk, "index": 0, "module_id": self.module.pk}), content_type="application/json")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn("credentials", r.content.decode())
+        self.assertFalse(Question.objects.exists())
+        self.assertFalse(QuestionTest.objects.exists())
+        job.refresh_from_db()
+        self.assertNotIn("saved", job.result)
+
+    def test_save_refuses_changed_module_language(self):
+        job = self._done_job()
+        job.params["module_id"] = self.module.pk  # now a fixed-C module, candidate is Python
+        job.save()
+        r = self.client.post("/api/faculty-agent/add-question/", data=json.dumps(
+            {"job_id": job.pk, "index": 0}), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(Question.objects.exists())
+
+    def test_validated_checkpoint_from_failed_job_can_still_be_saved(self):
+        job = self._done_job()
+        job.status = GenerationJob.Status.FAILED
+        job.save()
+        r = self.client.post("/api/faculty-agent/add-question/", data=json.dumps(
+            {"job_id": job.pk, "index": 0, "module_id": self.module.pk}), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Question.objects.get().is_active)
+
+    @patch("core.views.generate_questions_task.delay")
+    def test_another_facultys_upload_cannot_be_selected(self, queue):
+        other = User.objects.create_user("private-faculty", role=User.Role.FACULTY)
+        doc, _ = retrieval.upsert_document("upload", "private/notes.md", "Private", "stack", STACK_DOC, uploaded_by=other)
+        r = self.generate(topic="stack", document_id=doc.pk)
+        self.assertEqual(r.status_code, 400)
+        queue.assert_not_called()
+
+
+class RetrievalSafetyTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user("source-owner", role=User.Role.FACULTY)
+        self.other = User.objects.create_user("source-other", role=User.Role.FACULTY)
+        self.corpus, _ = retrieval.upsert_document("corpus", "stack/brackets.md", "Brackets", "stack", STACK_DOC)
+        self.private, _ = retrieval.upsert_document("upload", "other/private.md", "Private brackets", "stack",
+                                                  STACK_DOC + "\nPrivate faculty note.", uploaded_by=self.other)
+
+    def test_default_retrieval_never_includes_private_uploads(self):
+        hits = retrieval.search("brackets", k=8)
+        self.assertEqual({c.document_id for c in hits}, {self.corpus.pk})
+
+    def test_explicit_upload_selection_is_owner_checked_in_retrieval(self):
+        for owner_id in (None, self.owner.pk):
+            with self.assertRaises(retrieval.RetrievalError):
+                retrieval.search("brackets", document_ids=[self.private.pk], source_owner_id=owner_id)
+        self.assertTrue(retrieval.search("brackets", document_ids=[self.private.pk], source_owner_id=self.other.pk))
+
+    @patch("core.rag.retrieval.embed", side_effect=fake_embed)
+    def test_partial_embedding_keeps_relevant_keyword_candidates(self, _embed):
+        graph, _ = retrieval.upsert_document("corpus", "graph/islands.md", "Islands", "graph", GRID_DOC)
+        retrieval.embed_pending(document=graph)
+        hits = retrieval.search("matching brackets opening closing", k=1)
+        self.assertEqual(hits[0].document_id, self.corpus.pk)
+        self.assertIsNone(hits[0].embedding)
+
+    @patch("core.rag.retrieval.embed", side_effect=fake_embed)
+    def test_malformed_or_mismatched_vectors_are_repairable(self, _embed):
+        RagChunk.objects.filter(document=self.corpus).update(
+            embedding=["bad", True], embed_model=retrieval.EMBED_MODEL, embed_version=retrieval.EMBED_VERSION, embed_dim=2)
+        self.assertTrue(retrieval.search("brackets"))
+        self.assertTrue(retrieval.stale_chunks().filter(document=self.corpus).exists())
+        retrieval.embed_pending(document=self.corpus)
+        chunk = self.corpus.chunks.first()
+        self.assertEqual(chunk.embed_dim, 64)
+        self.assertTrue(retrieval.valid_vector(chunk.embedding))
+        chunk.embed_dim = 2
+        chunk.save()
+        self.assertTrue(retrieval.stale_chunks().filter(pk=chunk.pk).exists())
+
+    def test_vector_validation_rejects_nonfinite_values_and_dimensions(self):
+        for vec in (None, [], [True], ["1"], [float("nan")], [float("inf")], [0.0, 0.0]):
+            self.assertFalse(retrieval.valid_vector(vec))
+        self.assertEqual(retrieval.cosine([1.0], [1.0, 0.0]), 0)
+
+    def test_upload_cannot_overwrite_another_owners_path(self):
+        with self.assertRaises(retrieval.RetrievalError):
+            retrieval.upsert_document("upload", self.private.path, "Replacement", "stack", STACK_DOC, uploaded_by=self.owner)
+        self.private.refresh_from_db()
+        self.assertEqual(self.private.uploaded_by, self.other)
+
+
+class GenerationSafetyTests(TestCase):
+    def setUp(self):
+        doc, _ = retrieval.upsert_document("corpus", "stack/notes.md", "Brackets", "stack", STACK_DOC)
+        self.chunk = doc.chunks.first()
+        self.q = good_candidate(self.chunk.ref)
+
+    def test_requested_difficulty_is_not_silently_changed(self):
+        with self.assertRaises(generate.GenerationRejected) as ctx:
+            generate.parse_candidate(json.dumps(self.q), "python", target_difficulty="hard")
+        self.assertEqual(ctx.exception.stage, "difficulty")
+
+    def test_every_citation_must_support_the_exercise(self):
+        doc, _ = retrieval.upsert_document("corpus", "graph/notes.md", "Islands", "graph", GRID_DOC)
+        irrelevant = doc.chunks.first()
+        self.q["citations"].append(irrelevant.ref)
+        with self.assertRaises(generate.GenerationRejected) as ctx:
+            generate.check_grounding(self.q, [self.chunk, irrelevant])
+        self.assertEqual(ctx.exception.stage, "grounding")
+
+    def test_starter_crash_on_later_input_is_rejected(self):
+        def runner(language, code, **kwargs):
+            if "TODO" in code and kwargs["stdin"] == "]":
+                return {"status_id": 11, "status": "Runtime Error"}
+            return python_runner(language, code, **kwargs)
+
+        with self.assertRaises(generate.GenerationRejected) as ctx:
+            generate.check_execution(self.q, "python", runner=runner)
+        self.assertEqual(ctx.exception.stage, "starter")
+
+    def test_starter_that_solves_all_tests_is_rejected(self):
+        def runner(language, _code, **kwargs):
+            return python_runner(language, self.q["reference_solution"], **kwargs)
+
+        with self.assertRaises(generate.GenerationRejected) as ctx:
+            generate.check_execution(self.q, "python", runner=runner)
+        self.assertEqual(ctx.exception.stage, "starter")
+
+    def test_renamed_statement_duplicate_rejected_without_embeddings(self):
+        with patch("core.rag.retrieval.embed", side_effect=retrieval.RetrievalError("offline")):
+            with self.assertRaises(generate.GenerationRejected) as ctx:
+                generate.check_duplicate(self.q, [], [], existing_texts=[
+                    ("Different title", self.q["statement"] + "\n\nInput Format:\nOne line.")])
+        self.assertEqual(ctx.exception.stage, "duplicate")
+
+    def test_large_bound_alone_does_not_make_a_task_hard(self):
+        q = good_candidate(self.chunk.ref, difficulty="hard", constraints=["1 <= length <= 10^9"])
+        self.assertFalse(generate.difficulty_check(q)["consistent"])
+
+
+class GenerationTaskSafetyTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.fac = User.objects.create_user("job-owner", role=User.Role.FACULTY)
+        self.job = GenerationJob.objects.create(created_by=self.fac, params={"topic": "stack", "count": 1})
+
+    @patch("core.rag.retrieval.ensure_corpus_indexed", return_value=0)
+    @patch("core.tasks.queue_index_embedding")
+    @patch("core.rag.generate.generate_questions", return_value={"accepted": [], "rejected": [], "sources": []})
+    def test_duplicate_delivery_claims_only_once(self, generate_questions, _embed, _index):
+        from .tasks import generate_questions_task
+        generate_questions_task.apply(args=[self.job.pk])
+        generate_questions_task.apply(args=[self.job.pk])
+        self.assertEqual(generate_questions.call_count, 1)
+        self.assertEqual(generate_questions.call_args.kwargs["source_owner_id"], self.fac.pk)
+
+    @patch("core.rag.retrieval.ensure_corpus_indexed", return_value=0)
+    @patch("core.tasks.queue_index_embedding")
+    def test_late_worker_cannot_revive_expired_job(self, _embed, _index):
+        from .tasks import generate_questions_task
+
+        def expire(**kwargs):
+            GenerationJob.objects.filter(pk=self.job.pk).update(status="failed", error="Expired by lifecycle guard")
+            return {"accepted": [], "rejected": []}
+
+        with patch("core.rag.generate.generate_questions", side_effect=expire):
+            generate_questions_task.apply(args=[self.job.pk])
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, "failed")
+        self.assertEqual(self.job.error, "Expired by lifecycle guard")
+
+    @patch("core.rag.retrieval.ensure_corpus_indexed", return_value=0)
+    @patch("core.tasks.queue_index_embedding")
+    def test_checkpoint_survives_worker_failure(self, _embed, _index):
+        from .tasks import generate_questions_task
+        partial = {"accepted": [dict(good_candidate("D1C0"), language="python")], "rejected": [], "sources": []}
+
+        def fail_after_checkpoint(**kwargs):
+            kwargs["checkpoint"](partial)
+            raise RuntimeError("private worker configuration")
+
+        with patch("core.rag.generate.generate_questions", side_effect=fail_after_checkpoint):
+            generate_questions_task.apply(args=[self.job.pk])
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, "failed")
+        self.assertEqual(self.job.result, partial)
+        self.assertNotIn("configuration", self.job.error)
+
+    @patch("core.tasks.embed_index_task.delay", side_effect=RuntimeError("queue down"))
+    def test_index_queue_failure_releases_ownership(self, _queue):
+        from django.core.cache import cache
+        from .tasks import EMBED_INDEX_LOCK, queue_index_embedding
+        self.assertFalse(queue_index_embedding())
+        self.assertIsNone(cache.get(EMBED_INDEX_LOCK))

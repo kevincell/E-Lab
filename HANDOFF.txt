@@ -1,0 +1,497 @@
+E-LAB PROJECT — COMPLETE HANDOFF
+Generated: 2026-11-13
+Repository: /home/kevin/Projects/E-Lab
+Status: all local changes uncommitted, no push / deploy / live migrations / live DB reseed
+
+===============================================================================
+1. OBJECTIVE
+===============================================================================
+
+Finish E-Lab's compiler, question-bank, import, lifecycle, hint/RAG, and
+frontend workflow fixes without regressions. The driving requests were:
+
+  - "improve hint generation. its giving bullshit hints. make the rag question
+    generation better. just make the whole workflow better"
+  - "continue the next move and finish whats left"
+  - "continue, give whats done, whats incomplete and everything, so a
+    different agent can continue"
+
+Constraints that must continue to hold:
+  - Do not break anything that already works.
+  - Do not change the colour scheme.
+  - Keep question pools distinct and topic-appropriate; no fabricated or
+    constant expected outputs.
+  - Preserve student submissions, student work, existing faculty questions,
+    and any unrelated local changes.
+  - Keep the system honest: never show a fabricated success, percentage, or
+    validation result.
+
+===============================================================================
+2. CURRENT VERIFICATION STATUS (ALL GREEN)
+===============================================================================
+
+Last full run:
+
+  core.test_question_banks core.test_lifecycle core.test_workflows
+  core.test_hardening core.test_llm_hints core.test_rag
+  core.test_frontend core.tests
+  -> Ran 242 tests, OK
+
+  node --test scripts/test_workflow.js
+  -> 6/6 pass
+
+  python scripts/gen/validate_banks.py
+  -> placement: 11 modules, 109 questions, 367 tests; passed
+  -> advanced:  10 modules,  80 questions, 254 tests; passed
+  -> third-year: 6 modules,  30 questions, 125 tests; passed
+  -> DBMS:       3 modules,  36 questions, 144 tests; passed
+  -> 74 handwritten subject edges, 72 SQL edge/empty expectations, all OK
+
+  python manage.py check
+  -> System check identified no issues (0 silenced)
+
+  python manage.py makemigrations --check --dry-run
+  -> No changes detected
+
+  python manage.py collectstatic --noinput
+  -> 299 files copied, 270 post-processed (staticfiles/ is gitignored)
+
+Test counts by module (def test_):
+  core/test_frontend.py      16
+  core/test_lifecycle.py     34
+  core/test_question_banks.py 20
+  core/test_rag.py           69
+  core/test_llm_hints.py     52
+  core/test_hardening.py     21
+  core/test_workflows.py     20
+
+===============================================================================
+3. WORK COMPLETED IN THE FINAL SESSION
+===============================================================================
+
+The last 4 Playwright failures were real product bugs, not flaky assertions.
+
+3.1 Missing global .hidden rule (static/css/app.css)
+    The app had no global `.hidden` rule. The faculty widget hides its loading
+    state, result card and success banner with classList.add('hidden'), so
+    those elements were always visible. Added:
+
+        .hidden,
+        [hidden] {
+          display: none !important;
+        }
+
+    This is layout-only; the colour palette is untouched. It also makes the
+    `hidden` attribute beat component display rules such as
+    `.agent-banner.error { display: flex }`.
+
+3.2 Mixed class/attribute toggling on the faculty error banner
+    templates/components/faculty_agent_widget.html had
+    `<div id="agent-error-state" class="agent-banner error hidden">` while JS
+    toggled only the `hidden` attribute/property. Removed the class and made
+    the element start hidden via the `hidden` attribute.
+
+3.3 Faculty job endpoint 500 on partial checkpoints (core/views.py)
+    _job_question_payload indexed q["statement"], q["tests"], q["citations"],
+    etc. A worker that dies after validating only part of a candidate saves a
+    partial checkpoint, so GET /api/faculty-agent/jobs/<id>/ raised KeyError
+    and returned 500, stranding the whole drawer.
+    - _job_question_payload now uses .get() with safe defaults and filters
+      non-dict tests.
+    - _compose_generated_description tolerates missing/partial fields and
+      falls back to `description`.
+    - Added core.test_rag.AgentApiTests
+      .test_partial_checkpoint_does_not_break_the_job_payload.
+    This retains full honest validation reporting.
+
+3.4 Proctoring overlay blocked the Run button in tests
+    A real proctoring instructions overlay covers the page until the student
+    acknowledges it, so Playwright could not click Run. The editor/polling
+    browser fixtures now set proctoring_enabled=False; the real dismissal flow
+    remains part of the page, not a test hack.
+
+3.5 DBMS part pages correctly have no language selector
+    `display_question` is a SubQuestion for DBMS modules, and
+    SubQuestion.allow_multiple_languages defaults to False. A DBMS part is
+    SQL-only, and rendering a selector would allow submitting C against SQL
+    fixtures. Replaced the incorrect "switch 50<->82 on a part" test with:
+      - test_selected_part_page_shows_a_fixed_sql_language
+        (no #language-select; badge reads "SQL"; correct part/fixture shown;
+         no other part or private data leaked)
+      - test_language_drafts_survive_switching_on_a_multilingual_question
+        (C draft survives a switch to Python and back; hidden
+         #submitted-language-id tracks the selection)
+
+3.6 Submission polling test raced a transient message
+    "Checking the status..." is immediately overwritten by the first poll
+    response, so waiting for it was racy. The test now:
+      - waits for the judging panel to become aria-busy="true"
+      - asserts the first API request is exactly /api/submissions/<id>/
+        and never /api/submissions/latest/
+      - updates the DB to accepted, then waits for the confirmed terminal
+        state and the single reload, and asserts the judging panel is gone.
+
+3.7 Browser tests no longer hardcode /usr/bin/chromium
+    /usr/bin/chromium disappeared from this machine mid-run.
+    BrowserWorkflowTests.setUpClass now:
+      1. tries Playwright's managed Chromium (no executable_path),
+      2. then system chromium / chromium-browser / google-chrome /
+         google-chrome-stable via shutil.which,
+      3. skips the browser tests if none can launch (never errors).
+
+3.8 README updated
+    Validation-coverage text now describes per-language drafts, the fixed SQL
+    language on DBMS part pages, the managed-browser-first fallback, and
+    automatic skipping.
+
+===============================================================================
+4. WORK COMPLETED BEFORE THE FINAL SESSION (STILL INTACT)
+===============================================================================
+
+4.1 Compiler / sandbox (core/sandbox.py)
+    - Language-aware inject_headers(...): C `#include`, C++ includes, Java
+      `import`, Python `import/from` only where valid. Legacy behavior is
+      retained only when language is None.
+    - starter_code_for_language(...) picks the per-language scaffold and falls
+      back to the primary starter.
+    - Sandbox secrets are redacted from API responses.
+    - Custom-input runs are not graded. Any non-accepted status (including
+      status 4) reports passed: false; the status text stays "Executed" only
+      when the run passed.
+
+4.2 Question banks (core/question_banks.py, seed commands, data/*.json)
+    - Transactional, non-destructive bank refresh.
+    - Placement, advanced placement, third-year and DBMS seed commands accept
+      --json-path and --dry-run.
+    - Preserves authorship, inactive flags, unseen questions, student work,
+      legacy/faculty questions with unmatched slugs.
+    - Stable task-based DBMS slugs; ambiguous matches and different-title slug
+      collisions are rejected rather than overwritten.
+    - One mandatory showcase question per canonical module preserves adaptive
+      randomization.
+    - Expected outputs generated by reference solvers / SQLite execution, and
+      independently checked by handwritten assertions.
+    - scripts/gen/ builds and validates all four banks
+      (build_*.py, *_part*.py, harness.py, scan_sanity.py,
+      test_bank_semantics.py, validate_banks.py).
+
+4.3 Hint generation (core/hint_service.py, core/llm_hints.py, core/tasks.py)
+    - Prompt v4; SQL hint support (language id 82).
+    - Structured public context; corrective retries; quality/leak checks;
+      specific fallbacks instead of generic filler.
+    - Hints scoped by selected part (subquestion id/type), language, model,
+      content fingerprint and optional student-code hash.
+    - Three unlocks per student/main question; parts never create extra
+      unlocks.
+    - Serialized unlocks and owned generation jobs; stale student-code edits
+      invalidate hints.
+    - Old main-question rows cannot overwrite part tiers.
+    - Hint GET/unlock/status APIs validate and return question/subquestion;
+      non-scalar part IDs rejected.
+    - Tests: SubquestionHintRegressions covers part-specific prompts and
+      fallbacks, cache isolation, refresh behavior, invalid types, access
+      control, per-part student code, stale edits, worker overwrite
+      protection, pregeneration/status scoping, hidden-fixture invalidation,
+      submission-page hint context.
+
+4.4 RAG question generation (core/rag/generate.py, core/rag/retrieval.py)
+    - Privacy-scoped retrieval; partial embeddings handled.
+    - Grounding, difficulty, language, starter-execution and citation checks.
+    - Strict expected-output matching, including hidden tests.
+    - Every reference/expected-output disagreement rejects the candidate.
+    - Deduplication against existing questions.
+    - Generated questions are saved inactive pending faculty review.
+    - Faculty RAG SQL generation is intentionally unsupported (SQL hints are
+      supported).
+    - Validation reports are honest, e.g.:
+        execution_check = "reference/test consistency; independent faculty
+                           review required"
+        starter_check   = "runs on every test and does not pass the complete
+                           suite"
+
+4.5 Generation jobs / lifecycle (core/views.py, core/tasks.py)
+    - Atomic job claiming; checkpoints stored as the result progresses.
+    - Conditional finalization so an expired job cannot be revived by an old
+      worker, and a manual grade cannot be overwritten.
+    - Duplicate generation prevented (429 with the active job id).
+    - Queue-failure handling; ownership checks; HOD override where intended.
+    - Negative / non-scalar IDs rejected.
+    - Job payload exposes job_id, status, progress, error, questions,
+      checkpoints, rejected, sources, model, timings, module, language.
+    - GenerationJob.Status.DONE == "done"; hints use "complete".
+
+4.6 Submissions / evaluation
+    - Evaluation ownership + finalization guards.
+    - Authorization checked before expiry; scoped expiry of stale
+      submissions.
+    - Redacted feedback; consistent progress cards.
+    - SubmissionSerializer exposes validated subquestion and status_display.
+    - Submission creation resolves language from the selected active part.
+    - /api/submission-latest/latest/ accepts and filters by subquestion.
+    - Submissions with active parts are counted complete only after every
+      active part passes; otherwise an accepted main submission is required.
+
+4.7 Frontend workflows
+    static/js/workflow.js (loaded synchronously in templates/base.html before
+    page scripts) provides:
+      - requestJSON: deadline-aware JSON fetch, explicit errors, no automatic
+        write retries.
+      - poll: sequential, bounded, cancellable polling with Retry-After and
+        deadline handling.
+      - csrfToken: rendered-form token first, cookie fallback.
+      - jobTerminal: canonical statuses queued|running|done|failed; throws on
+        unknown status or mismatched job_id.
+      - submissionTerminal, readId/saveId/forgetId, submissionLabel.
+    scripts/test_workflow.js is a dependency-free Node VM harness with a
+    deterministic timer queue; 6/6 pass.
+
+    Student question page (templates/student/question_detail.html):
+      - selected-part payloads for run and submit
+      - exact returned IDs; resumable polling
+      - truthful terminal results; hidden-test privacy
+      - uncertain-write warnings; per-language in-page drafts
+      - Monaco failure fallback to the textarea
+      - plain-language hint section titles; SQL in LANGUAGE_META
+
+    Submission page (templates/student/submission_detail.html):
+      - exact-ID bounded polling, one refresh after confirmed terminal state,
+        resumable controls, no reload loops.
+
+    Faculty drawer (templates/components/faculty_agent_widget.html):
+      - ELabWorkflow.requestJSON/poll, rendered-token CSRF
+      - persisted/resumed job IDs
+      - checkpoints on failed jobs
+      - honest validation fields (execution_check, starter_check,
+        difficulty_check, grounding_terms, citation_check, language_check,
+        hidden_outputs_corrected)
+      - terminal statuses queued|running|done|failed; no alert(...)
+      - rejected/checkpoint lists live outside the result card so they remain
+        visible when the result card is hidden
+      - palette unchanged
+
+4.8 Routing / data repair
+    - Canonical flat routing helpers shared by views/templates.
+    - Migration 0033 canonical assignments with work-preserving repair.
+    - Shared quotas: placement/advanced 7, DBMS 5, regular easy/medium/hard
+      5/4/3, capped by availability.
+    - Migration 0032 hint context identity.
+
+===============================================================================
+5. ACTIVE / INCOMPLETE
+===============================================================================
+
+Nothing in the regression suite is failing.
+
+What is genuinely not done:
+
+5.1 No live end-to-end verification.
+    No verified running app, Ollama, Docker sandbox, or production
+    PostgreSQL/Redis was available. All of the above is test-suite validated,
+    not exercised against the real model or judge.
+
+5.2 No commit / push / deployment / live migration / live reseed.
+    Every change is local and uncommitted (40 changed/new paths).
+
+5.3 Environment fragility (important for the next agent).
+    - /tmp/opencode/elab-py311 is a throwaway Python 3.11 venv and can be
+      wiped by tmp cleanup. Recreate it (commands in section 8).
+    - System Chromium was removed from this machine during the session.
+      Browser tests now prefer Playwright's managed browser and skip when no
+      browser is available, but a future agent should verify the browser
+      actually launched (look for skips rather than assuming coverage).
+    - The `staticfiles/` directory did not exist earlier and produced a
+      whitenoise warning; collectstatic has now populated it (gitignored).
+
+===============================================================================
+6. NEXT MOVES (IN ORDER)
+===============================================================================
+
+1. When a live stack exists, smoke-test the real path:
+   - seed command with --dry-run, then a real seeded module
+   - one faculty generation job against Ollama and the RAG index
+   - activate a generated question from the faculty bank
+   - one student run, submit, poll, and three hint unlocks
+   - one DBMS part page and one multi-language question page
+2. Confirm no browser tests are being skipped silently on the next machine.
+3. Review the uncommitted diff, then commit in coherent chunks
+   (banks, hints, RAG, lifecycle, frontend, docs).
+4. Only after review: migrate and reseed the real database.
+
+===============================================================================
+7. RELEVANT FILES
+===============================================================================
+
+Frontend
+  static/js/workflow.js                     shared request/poll lifecycle
+  scripts/test_workflow.js                  Node harness, 6/6
+  templates/base.html                       loads workflow.js before widgets
+  templates/student/question_detail.html    editor, parts, drafts, run, hints
+  templates/student/submission_detail.html  exact-ID polling
+  templates/components/faculty_agent_widget.html  faculty drawer
+  static/css/app.css                        global .hidden / [hidden] utility
+
+Backend
+  core/views.py                 run/hint/submission/job APIs, part helpers,
+                                safe job payload
+  core/hint_service.py          part-aware hint identity, prompt, fallback
+  core/llm_hints.py             LLM hint checks, retries, caches
+  core/tasks.py                 hint + generation workers, checkpoints
+  core/rag/generate.py          generation, grounding, validation, dedupe
+  core/rag/retrieval.py         privacy-scoped retrieval, embeddings
+  core/sandbox.py               language-aware headers/starter, execution
+  core/serializers.py           subquestion + status_display
+  core/services.py              quotas, assignment helpers
+  core/models.py               Question/SubQuestion/GenerationJob/Submission
+  core/question_banks.py        non-destructive bank refresh
+  core/management/commands/seed_placement_training.py
+  core/management/commands/seed_advanced_placement_training.py
+  core/management/commands/seed_third_year_training.py
+  core/management/commands/seed_dbms_course.py
+  core/migrations/0032_hint_context_identity.py
+  core/migrations/0033_canonical_assignments.py
+
+Tests
+  core/test_frontend.py       static/template/API + 6 Playwright tests
+  core/test_lifecycle.py      SubquestionWorkflowTests + lifecycle
+  core/test_question_banks.py bank refresh, rollback, preservation
+  core/test_workflows.py      end-to-end workflow paths
+  core/test_hardening.py      security/robustness
+  core/test_llm_hints.py      hint prompt, cache, leak, part scoping
+  core/test_rag.py            AgentApiTests + generation validation
+  core/tests.py               main regression suite (hint POSTs send JSON)
+
+Data / scripts
+  data/placement_training_questions.json
+  data/advanced_placement_training_questions.json
+  data/third_year_training_questions.json
+  data/dbms_questions.json
+  scripts/gen/                 bank builders + validators
+  scripts/create_dbms_course.py
+  scripts/import_third_year.py
+
+Docs
+  README.md                    counts, commands, guarantees, limits
+
+===============================================================================
+8. HOW TO REPRODUCE VERIFICATION
+===============================================================================
+
+Create the throwaway venv (skip if it already exists):
+
+  uv venv --python 3.11 /tmp/opencode/elab-py311
+  uv pip install --python /tmp/opencode/elab-py311/bin/python -r requirements.txt
+  uv pip install --python /tmp/opencode/elab-py311/bin/python playwright
+
+Environment for local tests:
+
+  export USE_SQLITE=true
+  export SECRET_KEY=elab-local-tests
+  export CELERY_BROKER_URL=memory://
+  export CELERY_RESULT_BACKEND=cache+memory://
+  export OLLAMA_URL=http://127.0.0.1:9/api/chat
+  export HINT_LLM_TIMEOUT=1
+  export QUESTION_GEN_TIMEOUT=1
+
+Full Django regression suite:
+
+  /tmp/opencode/elab-py311/bin/python manage.py test \
+    core.test_question_banks core.test_lifecycle core.test_workflows \
+    core.test_hardening core.test_llm_hints core.test_rag \
+    core.test_frontend core.tests \
+    --settings=config.settings_test --noinput
+
+JavaScript harness:
+
+  node --test scripts/test_workflow.js
+
+Bank validation:
+
+  /tmp/opencode/elab-py311/bin/python scripts/gen/validate_banks.py
+
+Static files:
+
+  /tmp/opencode/elab-py311/bin/python manage.py collectstatic --noinput
+
+Note: OLLAMA_URL points at a closed port on purpose. Hint and generation
+tests expect the deterministic fallback, and the RAG "embedding service
+unavailable" log lines are expected local-test noise.
+
+===============================================================================
+9. IMPORTANT CONTEXT / GOTCHAS
+===============================================================================
+
+- Language ids: C 50, C++ 54, Java 62, Python 71, SQL 82.
+- DBMS part pages are SQL-only: no #language-select, fixed "SQL" badge.
+  effective_language_id() only honours a student choice on questions whose
+  allow_multiple_languages is True.
+- is_dbms_module(module) is true when "dbms" appears in module.category.
+- GenerationJob.Status.DONE is "done"; hints use "complete".
+- jobTerminal throws on an unknown status or mismatched job_id by design.
+- Hint unlock cap is per main question (3), not per part.
+- RAG reports are honest statements, not "pass" badges:
+    execution_check = "reference/test consistency; independent faculty review
+                       required"
+    starter_check   = "runs on every test and does not pass the complete suite"
+- Generated RAG questions are saved inactive pending faculty review.
+- The global .hidden rule is intentional; do not remove it. Components that
+  use classList.add('hidden') depend on it.
+- The faculty error banner (#agent-error-state) uses the hidden attribute and
+  must NOT carry the .hidden class (that would make it permanently hidden).
+- Checkpoints may be partial; the job payload must stay tolerant.
+- Test browser selection order: Playwright managed build -> system
+  chromium -> chromium-browser -> google-chrome -> google-chrome-stable ->
+  skip.
+- prowl-agent / prowl are unavailable here (no .prowl workspace);
+  `ryoku owner` reports all E-Lab paths unmanaged.
+
+===============================================================================
+10. UNCOMMITTED PATHS
+===============================================================================
+
+Modified:
+  README.md
+  core/forms.py
+  core/hint_service.py
+  core/llm_hints.py
+  core/management/commands/seed_advanced_placement_training.py
+  core/management/commands/seed_placement_training.py
+  core/models.py
+  core/rag/generate.py
+  core/rag/retrieval.py
+  core/sandbox.py
+  core/serializers.py
+  core/services.py
+  core/tasks.py
+  core/test_hardening.py
+  core/test_llm_hints.py
+  core/test_rag.py
+  core/tests.py
+  core/views.py
+  data/advanced_placement_training_questions.json
+  data/placement_training_questions.json
+  data/third_year_training_questions.json
+  scripts/create_dbms_course.py
+  scripts/import_third_year.py
+  static/css/app.css
+  templates/base.html
+  templates/components/faculty_agent_widget.html
+  templates/student/question_detail.html
+  templates/student/submission_detail.html
+
+New (untracked):
+  core/management/commands/seed_dbms_course.py
+  core/management/commands/seed_third_year_training.py
+  core/migrations/0032_hint_context_identity.py
+  core/migrations/0033_canonical_assignments.py
+  core/question_banks.py
+  core/test_frontend.py
+  core/test_lifecycle.py
+  core/test_question_banks.py
+  data/dbms_questions.json
+  scripts/gen/
+  scripts/test_workflow.js
+  static/js/
+
+===============================================================================
+END OF HANDOFF
+===============================================================================

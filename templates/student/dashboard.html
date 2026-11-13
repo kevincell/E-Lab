@@ -47,6 +47,9 @@
       <a href="{% url 'student_quiz_list' %}" class="secondary" style="display: flex; align-items: center; gap: 6px;">
         ⏱️ Quizzes
       </a>
+      <a href="{% url 'student_lab_exam_list' %}" class="secondary" style="display: flex; align-items: center; gap: 6px;">
+        🧪 Lab Exams
+      </a>
       {% if 'placement_training' not in category %}
         {% if course_certificate %}
           <a href="{% url 'certificate_detail' course_certificate.id %}" class="primary">View Certificate</a>
